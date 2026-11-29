@@ -277,6 +277,31 @@ class TestBrowserContext:
         finally:
             await context.close()
 
+    async def test_user_agent_matches_the_launched_browser_major_version(
+        self, provider: BrowserProvider
+    ) -> None:
+        """A hardcoded stale Chrome UA disagrees with Sec-CH-UA and triggers Amazon 503s."""
+        browser = await provider.browser()
+        major = browser.version.split(".", 1)[0]
+        context = await provider.new_context()
+        try:
+            page = await context.new_page()
+            await page.goto("about:blank")
+            ua = str(await page.evaluate("navigator.userAgent"))
+            assert f"Chrome/{major}.0.0.0" in ua, ua
+            assert "HeadlessChrome" not in ua, ua
+        finally:
+            await context.close()
+
+    async def test_user_agent_builder_formats_platform_and_version(self) -> None:
+        from switch_tracker.adapters.browser.provider import _user_agent_for
+
+        assert "Windows NT 10.0; Win64; x64" in _user_agent_for("158.0.8127.88", "win32")
+        assert "Chrome/158.0.0.0" in _user_agent_for("158.0.8127.88", "win32")
+        assert "X11; Linux x86_64" in _user_agent_for("140.0.1.2", "linux")
+        assert "Macintosh; Intel Mac OS X 10_15_7" in _user_agent_for("140.0.1.2", "darwin")
+        assert "Chrome/128.0.0.0" in _user_agent_for("unknown", "win32")
+
 
 class TestSessionCookies:
     """Play-Asia prices per session, so currency='INR' is a claim the adapter
