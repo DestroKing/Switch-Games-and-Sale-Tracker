@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from switch_tracker.core import db
-from switch_tracker.web.runs import PidLock, RunAlreadyActive, RunLauncher
+from switch_tracker.web import runs
+from switch_tracker.web.runs import PidLock, RunAlreadyActive, RunLauncher, _default_spawn, _process_alive
 
 
 @pytest.fixture
@@ -162,3 +165,122 @@ class TestPidLock:
     def test_knows_its_holder_is_gone(self, lock: PidLock) -> None:
         lock.write_pid(999_999)
         assert lock.holder_alive() is False
+
+    def test_an_empty_lock_reads_as_no_holder(self, lock: PidLock) -> None:
+        lock.path.write_text("")
+        assert lock.read_pid() is None
+        assert lock.holder_alive() is False
+
+
+class TestLivenessLogicOnEveryPlatform:
+    """The Linux liveness rules, with the OS calls simulated -- so they run on
+    Windows too, not only in Linux CI. The real-process versions are below."""
+
+    @pytest.fixture
+    def posix(self, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+        monkeypatch.setattr(runs.sys, "platform", "linux")
+        monkeypatch.setattr(runs.os, "WNOHANG", 1, raising=False)
+        monkeypatch.setattr(runs.os, "kill", lambda pid, sig: None)  # signal 0 "succeeds", as on a zombie
+        return monkeypatch
+
+    def test_a_reaped_zombie_is_dead_even_though_signal_0_succeeds(self, posix) -> None:
+        posix.setattr(runs.os, "waitpid", lambda pid, flags: (pid, 0), raising=False)
+        assert runs._process_alive(4242) is False
+
+    def test_a_running_child_is_alive(self, posix) -> None:
+        posix.setattr(runs.os, "waitpid", lambda pid, flags: (0, 0), raising=False)
+        assert runs._process_alive(4242) is True
+
+    def test_a_process_that_is_not_our_child_falls_back_to_signal_0(self, posix) -> None:
+        def not_ours(pid: int, flags: int) -> tuple[int, int]:
+            raise ChildProcessError
+
+        posix.setattr(runs.os, "waitpid", not_ours, raising=False)
+        assert runs._process_alive(4242) is True
+
+    def test_start_time_is_parsed_after_the_last_parenthesis(self, tmp_path, monkeypatch) -> None:
+        # comm may contain spaces and ")"; field 22 is the start time.
+        stat = tmp_path / "stat"
+        stat.write_text("77 (odd ) name) S " + " ".join(str(n) for n in range(4, 22)) + " 9876 rest")
+        monkeypatch.setattr(runs, "Path", lambda _p: stat)
+        assert runs._start_time(77) == "9876"
+
+    def test_no_proc_means_no_start_time(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setattr(runs, "Path", lambda _p: tmp_path / "missing")
+        assert runs._start_time(77) is None
+
+    def test_a_lock_written_without_a_start_time_is_a_bare_pid(self, lock, monkeypatch) -> None:
+        """Windows has no /proc: the lock file stays byte-identical to the old format."""
+        monkeypatch.setattr(runs, "_start_time", lambda pid: None)
+        lock.write_pid(1234)
+        assert lock.path.read_text(encoding="utf-8") == "1234"
+
+    def test_a_pid_reused_by_another_process_is_not_the_holder(self, lock, monkeypatch) -> None:
+        monkeypatch.setattr(runs, "_process_alive", lambda pid: True)
+        monkeypatch.setattr(runs, "_start_time", lambda pid: "111")
+        lock.write_pid(1234)  # recorded start 111
+        monkeypatch.setattr(runs, "_start_time", lambda pid: "222")  # after a reboot
+        assert lock.read_pid() == 1234
+        assert lock.holder_alive() is False
+
+    def test_the_same_process_is_still_the_holder(self, lock, monkeypatch) -> None:
+        monkeypatch.setattr(runs, "_process_alive", lambda pid: True)
+        monkeypatch.setattr(runs, "_start_time", lambda pid: "111")
+        lock.write_pid(1234)
+        assert lock.holder_alive() is True
+
+    def test_reap_stale_clears_a_run_whose_pid_was_reused(self, conn, lock, monkeypatch) -> None:
+        conn.execute("INSERT INTO run (started_at) VALUES ('t0')")
+        monkeypatch.setattr(runs, "_process_alive", lambda pid: True)
+        monkeypatch.setattr(runs, "_start_time", lambda pid: "111")
+        lock.write_pid(1234)
+        monkeypatch.setattr(runs, "_start_time", lambda pid: "222")
+
+        launcher(conn, lock).reap_stale()
+
+        assert launcher(conn, lock).active() is None
+        assert lock.read_pid() is None
+
+
+_POSIX = pytest.mark.skipif(sys.platform == "win32", reason="POSIX liveness")
+
+
+def _wait_until_exited(pid: int) -> None:
+    deadline = time.monotonic() + 5
+    while _process_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+@_POSIX
+class TestPosixLiveness:
+    def test_a_finished_child_is_not_alive(self) -> None:
+        """A zombie still answers signal 0; it must be reaped, not believed."""
+        pid = _default_spawn([sys.executable, "-c", "pass"])
+        _wait_until_exited(pid)
+        assert _process_alive(pid) is False
+
+    def test_a_crashed_worker_does_not_wedge_the_app(self, conn, lock) -> None:
+        real = RunLauncher(conn, lock, spawn=lambda _cmd: _default_spawn([sys.executable, "-c", "pass"]))
+        handle = real.start("collect")
+        _wait_until_exited(handle.pid)
+
+        real.reap_stale()
+
+        assert real.active() is None
+        detail = conn.execute(
+            "SELECT detail FROM run_event WHERE run_id = ? ORDER BY seq DESC LIMIT 1", (handle.run_id,)
+        ).fetchone()["detail"]
+        assert "interrupted" in detail
+
+    def test_a_reused_pid_is_not_the_holder(self, lock: PidLock) -> None:
+        lock.path.write_text(f"{os.getpid()} 1")
+        assert lock.holder_alive() is False
+
+    def test_the_writer_is_recognised_by_its_start_time(self, lock: PidLock) -> None:
+        lock.write_pid(os.getpid())
+        assert lock.holder_alive() is True
+        assert lock.read_pid() == os.getpid()
+
+    def test_a_bare_pid_lock_is_still_honoured(self, lock: PidLock) -> None:
+        lock.path.write_text(str(os.getpid()))
+        assert lock.holder_alive() is True

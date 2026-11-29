@@ -8,6 +8,7 @@ browser tab that started it.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import subprocess
@@ -45,25 +46,51 @@ class PidLock:
     def __init__(self, path: Path) -> None:
         self.path = path
 
+    def _fields(self) -> list[str]:
+        try:
+            return self.path.read_text(encoding="utf-8").split()
+        except OSError:
+            return []
+
     def read_pid(self) -> int | None:
         try:
-            return int(self.path.read_text(encoding="utf-8").strip())
-        except (OSError, ValueError):
-            # Missing or truncated. A corrupt lock must not be more permanent
-            # than a real one.
+            return int(self._fields()[0])
+        except (ValueError, IndexError):
+            # Missing, empty or truncated. A corrupt lock must not be more
+            # permanent than a real one.
             return None
 
     def write_pid(self, pid: int) -> None:
-        self.path.write_text(str(pid), encoding="utf-8")
+        # "<pid> <start time>" where the OS exposes a start time (Linux), so a
+        # reused PID after a reboot is not mistaken for our worker. Elsewhere
+        # the bare PID, byte-identical to the old format.
+        start = _start_time(pid)
+        self.path.write_text(str(pid) if start is None else f"{pid} {start}", encoding="utf-8")
 
     def release(self) -> None:
         self.path.unlink(missing_ok=True)
 
     def holder_alive(self) -> bool:
         pid = self.read_pid()
-        if pid is None:
+        if pid is None or not _process_alive(pid):
             return False
-        return _process_alive(pid)
+        fields = self._fields()
+        recorded = fields[1] if len(fields) > 1 else None
+        current = _start_time(pid)
+        return recorded is None or current is None or current == recorded
+
+
+def _start_time(pid: int) -> str | None:
+    """The process start time from /proc (clock ticks since boot), or None.
+
+    The comm field can hold spaces and parentheses, so split after the LAST
+    ")": field 22 of stat is then index 19.
+    """
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        return text.rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
 
 
 def _process_alive(pid: int) -> bool:
@@ -77,6 +104,12 @@ def _process_alive(pid: int) -> bool:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return str(pid) in result.stdout
+    # A finished child stays a zombie until reaped, and signal 0 still succeeds
+    # on a zombie -- so a crashed worker would look alive forever. Reap it here
+    # if it is ours; anything else is not our child and falls through.
+    with contextlib.suppress(ChildProcessError):
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
     try:
         os.kill(pid, 0)
     except (OSError, ProcessLookupError):
@@ -152,8 +185,7 @@ class RunLauncher:
         Called on dashboard startup and before every launch, so a killed
         worker or a machine that slept mid-run cannot wedge the app.
         """
-        pid = self._lock.read_pid()
-        if pid is not None and _process_alive(pid):
+        if self._lock.holder_alive():
             return
 
         self._lock.release()

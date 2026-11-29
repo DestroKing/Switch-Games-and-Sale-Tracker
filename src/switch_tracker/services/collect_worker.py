@@ -6,6 +6,7 @@ browser store is actually enabled.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Sequence
 
 from switch_tracker import paths, settings
@@ -63,5 +64,8 @@ async def run(run_id: int, only: tuple[str, ...] = ()) -> int:
         await service.run(stores, run_id=run_id, only=only)
     finally:
         if provider is not None:
+            # Which engine really ran: Chrome, or the Chromium fallback. A store
+            # that fails only under one of them is otherwise indistinguishable.
+            print(f"browser engine: {provider.launched_channel}", file=sys.stderr)
             await provider.close()
     return 0
