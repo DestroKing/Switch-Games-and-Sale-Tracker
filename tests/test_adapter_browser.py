@@ -1309,3 +1309,362 @@ class TestCexIndia:
 
         assert isinstance(result, Ok)
         assert result.listings[0].condition is Condition.NEW
+
+
+def amazon_card(asin: str, title: str, price: str) -> str:
+    return (
+        f'<div data-component-type="s-search-result" data-asin="{asin}" class="s-result-item">'
+        f'<h2><a class="a-link-normal s-no-outline" href="/dp/{asin}?ref=sr_1_1">'
+        f"<span>{title}</span></a></h2>"
+        f'<span class="a-price"><span class="a-offscreen">{price}</span></span>'
+        "</div>"
+    )
+
+
+def amazon_page(*cards: str, extra: str = "") -> str:
+    return (
+        "<html><head><title>Amazon.in : Nintendo Switch</title></head>"
+        f'<body><div class="s-main-slot">{"".join(cards)}{extra}</div></body></html>'
+    )
+
+
+AMAZON_RUSH_HOUR_HTML = (
+    "<html><head><title>Amazon.in</title></head><body>"
+    "<p>It's rush hour and traffic is piling up on that page. "
+    "Please try again in a short while.</p>"
+    "</body></html>"
+)
+
+
+class TestAmazonIndiaRushHour:
+    async def test_exact_rush_hour_interstitial_fails_stops_pagination_and_writes_diagnostics(
+        self, provider: BrowserProvider, server, data_dir: Path
+    ) -> None:
+        import json
+
+        base, recorder = server
+        recorder.plan_pages(
+            "/s",
+            (
+                503,
+                AMAZON_RUSH_HOUR_HTML,
+                {
+                    "content-type": "text/html; charset=utf-8",
+                    "retry-after": "30",
+                    "x-amz-rid": "TESTRID123",
+                    "set-cookie": "session-id=secret-token-value; HttpOnly",
+                },
+            ),
+            (200, amazon_page(amazon_card("B0TEST0002", "Zelda TotK - Switch", "₹4,299")), {}),
+        )
+        recorder.plan(
+            "/s-second",
+            (200, amazon_page(amazon_card("B0TEST0003", "Mario Kart 8 - Switch", "₹4,499")), {}),
+        )
+
+        adapter = BrowserAdapter(
+            provider,
+            profile_for=lambda _: real_profile("amazon_in"),
+            settle_ms=(0, 0),
+            render_ms=0,
+        )
+        store = local_store(
+            "amazon_in",
+            base,
+            "/s?i=videogames&rh=n%3A976460031&page={p}",
+            "/s-second?page={p}",
+        )
+        result = await adapter.fetch(store, NullSink())
+
+        assert isinstance(result, Failed), result
+        assert "rush-hour/traffic interstitial" in result.reason.lower()
+        assert "503" in result.reason
+        assert "Fix a broken store" not in result.reason
+
+        # Stopped immediately after page 1: no page 2, no retries, no second search URL.
+        page_hits = [hit for hit in recorder.hits if hit.startswith("/s")]
+        assert len(page_hits) == 1, page_hits
+        assert "page=1" in page_hits[0]
+
+        diag = data_dir / "diagnostics"
+        assert (diag / "amazon_in.html").exists()
+        assert (diag / "amazon_in.png").exists()
+        meta_path = diag / "amazon_in-interstitial.json"
+        assert meta_path.exists()
+
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert meta["store_id"] == "amazon_in"
+        assert meta["page_number"] == 1
+        assert meta["requested_url"].endswith("/s?i=videogames&rh=n%3A976460031&page=1")
+        assert meta["final_url"].endswith("/s?i=videogames&rh=n%3A976460031&page=1")
+        assert meta["page_title"] == "Amazon.in"
+        assert "rush hour" in meta["page_text_excerpt"].lower()
+        assert meta["status"] == 503
+        headers = meta["response_metadata"]["headers"]
+        assert headers.get("retry-after") == "30"
+        assert headers.get("x-amz-rid") == "TESTRID123"
+        assert "set-cookie" not in headers
+        assert "secret-token-value" not in meta_path.read_text(encoding="utf-8")
+
+    async def test_rush_hour_variation_is_detected_and_stops_immediately(
+        self, provider: BrowserProvider, server
+    ) -> None:
+        base, recorder = server
+        variation_html = (
+            "<html><head><title>Amazon.in</title></head><body>"
+            "<p>It\u2019s rush hour and heavy traffic is slowing down that page. "
+            "Please try again in a short while.</p>"
+            "</body></html>"
+        )
+        recorder.plan_pages(
+            "/s",
+            (503, variation_html, {"content-type": "text/html; charset=utf-8"}),
+            (200, amazon_page(amazon_card("B0TEST0002", "Zelda TotK - Switch", "₹4,299")), {}),
+        )
+        adapter = BrowserAdapter(
+            provider,
+            profile_for=lambda _: real_profile("amazon_in"),
+            settle_ms=(0, 0),
+            render_ms=0,
+        )
+        result = await adapter.fetch(local_store("amazon_in", base, "/s?page={p}"), NullSink())
+
+        assert isinstance(result, Failed), result
+        assert "rush-hour/traffic interstitial" in result.reason.lower()
+        page_hits = [hit for hit in recorder.hits if hit.startswith("/s")]
+        assert len(page_hits) == 1, page_hits
+
+    async def test_rush_hour_on_page_two_returns_partial_and_stops_pagination(
+        self, provider: BrowserProvider, server, data_dir: Path
+    ) -> None:
+        base, recorder = server
+        page1 = amazon_page(
+            amazon_card("B0TEST0001", "Mario Kart 8 Deluxe - Nintendo Switch", "₹4,499"),
+            amazon_card("B0TEST0002", "Zelda Tears of the Kingdom - Nintendo Switch", "₹4,299"),
+        )
+        page3 = amazon_page(amazon_card("B0TEST0003", "Metroid Dread - Nintendo Switch", "₹3,499"))
+        recorder.plan_pages(
+            "/s",
+            (200, page1, {"content-type": "text/html; charset=utf-8"}),
+            (503, AMAZON_RUSH_HOUR_HTML, {"content-type": "text/html; charset=utf-8"}),
+            (200, page3, {"content-type": "text/html; charset=utf-8"}),
+        )
+
+        adapter = BrowserAdapter(
+            provider,
+            profile_for=lambda _: real_profile("amazon_in"),
+            settle_ms=(0, 0),
+            render_ms=0,
+        )
+        result = await adapter.fetch(local_store("amazon_in", base, "/s?page={p}"), NullSink())
+
+        assert isinstance(result, Partial), result
+        assert {item.sku for item in result.listings} == {"B0TEST0001", "B0TEST0002"}
+        assert "rush-hour/traffic interstitial" in result.reason.lower()
+        assert "p2" in result.reason
+        page_hits = [hit for hit in recorder.hits if hit.startswith("/s")]
+        assert len(page_hits) == 2, page_hits
+        assert (data_dir / "diagnostics" / "amazon_in-p2.html").exists()
+        assert (data_dir / "diagnostics" / "amazon_in-p2-interstitial.json").exists()
+
+    async def test_normal_amazon_search_page_processes_normally_even_with_traffic_in_title(
+        self, provider: BrowserProvider, server, data_dir: Path
+    ) -> None:
+        base, recorder = server
+        page1 = amazon_page(
+            amazon_card("B0TEST0001", "Rush Hour Traffic Jam - Nintendo Switch", "₹2,499"),
+            amazon_card("B0TEST0002", "Mario Kart 8 Deluxe - Nintendo Switch", "₹4,499"),
+        )
+        empty_page2 = amazon_page(
+            extra="<p>No results for your search. Try checking your spelling or use more general terms.</p>"
+        )
+        recorder.plan_pages(
+            "/s",
+            (200, page1, {"content-type": "text/html; charset=utf-8"}),
+            (200, empty_page2, {"content-type": "text/html; charset=utf-8"}),
+        )
+
+        adapter = BrowserAdapter(
+            provider,
+            profile_for=lambda _: real_profile("amazon_in"),
+            settle_ms=(0, 0),
+            render_ms=0,
+        )
+        result = await adapter.fetch(local_store("amazon_in", base, "/s?page={p}"), NullSink())
+
+        assert isinstance(result, Ok), result
+        assert {item.sku for item in result.listings} == {"B0TEST0001", "B0TEST0002"}
+        assert not (data_dir / "diagnostics" / "amazon_in-interstitial.json").exists()
+        assert not (data_dir / "diagnostics" / "amazon_in-p2-interstitial.json").exists()
+
+    async def test_legitimate_empty_amazon_page_is_not_classified_as_rush_hour_interstitial(
+        self, provider: BrowserProvider, server, data_dir: Path
+    ) -> None:
+        base, recorder = server
+        empty = amazon_page(
+            extra=(
+                "<p>No results for nintendo switch games. "
+                "Try checking your spelling or use more general terms.</p>"
+            )
+        )
+        recorder.plan_pages("/s", (200, empty, {"content-type": "text/html; charset=utf-8"}))
+
+        adapter = BrowserAdapter(
+            provider,
+            profile_for=lambda _: real_profile("amazon_in"),
+            settle_ms=(0, 0),
+            render_ms=0,
+        )
+        result = await adapter.fetch(local_store("amazon_in", base, "/s?page={p}"), NullSink())
+
+        assert isinstance(result, Failed), result
+        assert "rush-hour/traffic interstitial" not in result.reason.lower()
+        assert "page loaded but nothing extracted" in result.reason
+        assert not (data_dir / "diagnostics" / "amazon_in-interstitial.json").exists()
+
+    async def test_unrelated_amazon_error_page_is_not_classified_as_rush_hour_interstitial(
+        self, provider: BrowserProvider, server, data_dir: Path
+    ) -> None:
+        base, recorder = server
+        not_found = (
+            "<html><head><title>Page Not Found</title></head><body>"
+            "<p>Sorry! We couldn't find that page. Try searching or go to Amazon's home page.</p>"
+            "</body></html>"
+        )
+        recorder.plan_pages("/s", (404, not_found, {"content-type": "text/html; charset=utf-8"}))
+
+        adapter = BrowserAdapter(
+            provider,
+            profile_for=lambda _: real_profile("amazon_in", ready=None),
+            settle_ms=(0, 0),
+            render_ms=0,
+        )
+        result = await adapter.fetch(local_store("amazon_in", base, "/s?page={p}"), NullSink())
+
+        assert isinstance(result, Failed), result
+        assert "rush-hour/traffic interstitial" not in result.reason.lower()
+        assert not (data_dir / "diagnostics" / "amazon_in-interstitial.json").exists()
+
+    async def test_rush_hour_failure_and_partial_preserve_existing_history_and_stock_in_db(
+        self, provider: BrowserProvider, server, tmp_path: Path
+    ) -> None:
+        from switch_tracker.core import db
+        from switch_tracker.services.collect import CollectService
+        from switch_tracker.web import queries
+
+        base, recorder = server
+        conn = db.connect(tmp_path / "amazon-history.db")
+        db.ensure_schema(conn)
+        try:
+            adapter = BrowserAdapter(
+                provider,
+                profile_for=lambda _: real_profile("amazon_in"),
+                settle_ms=(0, 0),
+                render_ms=0,
+            )
+            svc = CollectService(conn, adapters={AdapterKind.BROWSER: adapter}, fx=None)
+            store = local_store("amazon_in", base, "/s?page={p}")
+
+            # Run 1: healthy collection of 2 games.
+            recorder.plan_pages(
+                "/s",
+                (
+                    200,
+                    amazon_page(
+                        amazon_card("B0TEST0001", "Mario Kart 8 Deluxe - Nintendo Switch", "₹4,499"),
+                        amazon_card("B0TEST0002", "Zelda TotK - Nintendo Switch", "₹4,299"),
+                    ),
+                    {"content-type": "text/html; charset=utf-8"},
+                ),
+                (200, amazon_page(), {"content-type": "text/html; charset=utf-8"}),
+            )
+            await svc.run([store])
+            assert conn.execute("SELECT COUNT(*) FROM listing").fetchone()[0] == 2
+            assert conn.execute("SELECT COUNT(*) FROM price_point").fetchone()[0] == 2
+
+            # Run 2: rush-hour interstitial on page 1 -> Failed, history & in-stock preserved.
+            recorder.plan_pages(
+                "/s",
+                (503, AMAZON_RUSH_HOUR_HTML, {"content-type": "text/html; charset=utf-8"}),
+            )
+            await svc.run([store])
+
+            health = queries.health(conn)
+            assert health["stores"][0]["status"] == "failed"
+            assert health["stores"][0]["listings_found"] == 0
+            assert "rush-hour/traffic interstitial" in (health["stores"][0]["detail"] or "").lower()
+            assert conn.execute("SELECT COUNT(*) FROM listing").fetchone()[0] == 2
+            assert conn.execute("SELECT COUNT(*) FROM price_point").fetchone()[0] == 2
+            in_stock = queries.listings(conn, queries.ListingQuery(in_stock_only=True))
+            assert {row["raw_title"] for row in in_stock["rows"]} == {
+                "Mario Kart 8 Deluxe - Nintendo Switch",
+                "Zelda TotK - Nintendo Switch",
+            }
+
+            # Run 3: page 1 collects 1 game, page 2 hits rush-hour interstitial -> Partial,
+            # game 1 gets a new price point and unseen game 2 remains in stock.
+            recorder.plan_pages(
+                "/s",
+                (
+                    200,
+                    amazon_page(
+                        amazon_card("B0TEST0001", "Mario Kart 8 Deluxe - Nintendo Switch", "₹4,199"),
+                    ),
+                    {"content-type": "text/html; charset=utf-8"},
+                ),
+                (503, AMAZON_RUSH_HOUR_HTML, {"content-type": "text/html; charset=utf-8"}),
+            )
+            await svc.run([store])
+
+            health = queries.health(conn)
+            assert health["stores"][0]["status"] == "partial"
+            assert health["stores"][0]["listings_found"] == 1
+            assert "rush-hour/traffic interstitial" in (health["stores"][0]["detail"] or "").lower()
+            assert conn.execute("SELECT COUNT(*) FROM price_point").fetchone()[0] == 3
+            in_stock = queries.listings(conn, queries.ListingQuery(in_stock_only=True))
+            assert {row["raw_title"] for row in in_stock["rows"]} == {
+                "Mario Kart 8 Deluxe - Nintendo Switch",
+                "Zelda TotK - Nintendo Switch",
+            }
+        finally:
+            conn.close()
+
+    async def test_temporary_navigation_timeout_is_not_classified_as_rush_hour_interstitial(
+        self, provider: BrowserProvider, monkeypatch: pytest.MonkeyPatch, data_dir: Path
+    ) -> None:
+        from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+        adapter = BrowserAdapter(
+            provider,
+            profile_for=lambda _: real_profile("amazon_in"),
+            settle_ms=(0, 0),
+            render_ms=0,
+        )
+
+        async def fail_timeout(*args: object, **kwargs: object) -> None:
+            raise PlaywrightTimeoutError("Page.goto: Timeout 45000ms exceeded.")
+
+        monkeypatch.setattr(adapter, "_goto", fail_timeout)
+        result = await adapter.fetch(
+            local_store("amazon_in", "http://127.0.0.1:9", "/s?page={p}"), NullSink()
+        )
+
+        assert isinstance(result, Failed), result
+        assert "rush-hour/traffic interstitial" not in result.reason.lower()
+        assert "TimeoutError" in result.reason
+        assert not (data_dir / "diagnostics" / "amazon_in-interstitial.json").exists()
+
+    async def test_other_stores_do_not_use_amazon_interstitial_detection(
+        self, adapter: BrowserAdapter, server, data_dir: Path
+    ) -> None:
+        base, recorder = server
+        recorder.plan_pages(
+            "/shop",
+            (200, AMAZON_RUSH_HOUR_HTML, {"content-type": "text/html; charset=utf-8"}),
+        )
+        result = await adapter.fetch(shop_store(base), NullSink())
+
+        assert isinstance(result, Failed)
+        assert "rush-hour/traffic interstitial" not in result.reason.lower()
+        assert "page loaded but nothing extracted" in result.reason
+        assert not (data_dir / "diagnostics" / "gamestheshop-interstitial.json").exists()

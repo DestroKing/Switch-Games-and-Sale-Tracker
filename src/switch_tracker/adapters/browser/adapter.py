@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import json
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from urllib.parse import SplitResult, parse_qs, urlencode, urljoin, urlsplit
 
 from playwright.async_api import Page, Response
@@ -19,9 +19,15 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from switch_tracker import paths
 from switch_tracker.adapters.base import ProgressSink
 from switch_tracker.adapters.browser.budgets import DEFAULT_TIME_BUDGET_S
-from switch_tracker.adapters.browser.diagnostics import dump
+from switch_tracker.adapters.browser.diagnostics import dump, dump_json
 from switch_tracker.adapters.browser.extract import Extracted, extract
-from switch_tracker.adapters.browser.logic import _condition_for, rejects_url
+from switch_tracker.adapters.browser.logic import (
+    _condition_for,
+    detect_amazon_traffic_interstitial,
+    rejects_url,
+    safe_response_headers,
+    sanitize_diagnostic_url,
+)
 from switch_tracker.adapters.browser.pagination import (
     ProductivityTracker,
     read_claimed_total,
@@ -162,6 +168,7 @@ class BrowserAdapter:
         # text, which counts everything in the category rather than only games.
         raw_seen = 0
         out_of_time = False
+        blocked_reason: str | None = None
 
         # Per-profile where set: one large catalogue should not force every
         # store's budget up, and a store with nothing deep to walk should not
@@ -232,6 +239,13 @@ class BrowserAdapter:
                                 page, store, profile, template, page_number, resolved_url=target
                             )
                     except _NoMorePages:
+                        break
+                    except _StoreBlocked as exc:
+                        # Stop immediately: do not request further pages, do not
+                        # retry in the second pass, and do not continue to any
+                        # remaining search URLs for this store.
+                        blocked_reason = exc.reason
+                        problems.append(exc.reason)
                         break
                     except Exception as exc:  # noqa: BLE001 - one bad page is not a dead store
                         # SKIP the page; do NOT end the walk. This branch used
@@ -311,28 +325,33 @@ class BrowserAdapter:
                 # WAS the backoff, and a page still failing here has failed
                 # three times over several minutes.
                 recovered: list[int] = []
-                for page_number in sorted(struck):
-                    # Re-checked per page, not once: the pass is bounded by the
-                    # same deadline as the walk, and a store that spent its
-                    # budget must not go over it chasing a lost page.
-                    if asyncio.get_running_loop().time() >= deadline:
-                        out_of_time = True
-                        break
-                    await page.wait_for_timeout(random.uniform(*self._settle_ms))
-                    try:
-                        retarget = None
-                        if store.id == "flipkart":
-                            retarget = await _flipkart_page_url(page, template, page_number)
-                        rows, method = await self._load_page(
-                            page, store, profile, template, page_number, resolved_url=retarget
-                        )
-                    except Exception:  # noqa: BLE001 - stays struck, reported below
-                        continue
-                    methods.add(method)
-                    raw_seen += len(rows)
-                    self._absorb(store, profile, rows, listings, seen_skus)
-                    sink.page(store.id, page_number, len(listings))
-                    recovered.append(page_number)
+                if blocked_reason is None:
+                    for page_number in sorted(struck):
+                        # Re-checked per page, not once: the pass is bounded by the
+                        # same deadline as the walk, and a store that spent its
+                        # budget must not go over it chasing a lost page.
+                        if asyncio.get_running_loop().time() >= deadline:
+                            out_of_time = True
+                            break
+                        await page.wait_for_timeout(random.uniform(*self._settle_ms))
+                        try:
+                            retarget = None
+                            if store.id == "flipkart":
+                                retarget = await _flipkart_page_url(page, template, page_number)
+                            rows, method = await self._load_page(
+                                page, store, profile, template, page_number, resolved_url=retarget
+                            )
+                        except _StoreBlocked as exc:
+                            blocked_reason = exc.reason
+                            problems.append(exc.reason)
+                            break
+                        except Exception:  # noqa: BLE001 - stays struck, reported below
+                            continue
+                        methods.add(method)
+                        raw_seen += len(rows)
+                        self._absorb(store, profile, rows, listings, seen_skus)
+                        sink.page(store.id, page_number, len(listings))
+                        recovered.append(page_number)
 
                 for page_number in recovered:
                     del struck[page_number]
@@ -349,7 +368,7 @@ class BrowserAdapter:
                 if struck and recovered:
                     problems.append("second pass recovered p" + ", p".join(str(n) for n in recovered))
 
-                if out_of_time:
+                if out_of_time or blocked_reason is not None:
                     break
         finally:
             await context.close()
@@ -364,6 +383,8 @@ class BrowserAdapter:
         )
 
         if not unique:
+            if blocked_reason is not None:
+                return Failed(f"{'; '.join(problems)}{completeness}")
             reason = (
                 f"ran out of time after {int(budget)}s before collecting anything"
                 if out_of_time
@@ -437,11 +458,15 @@ class BrowserAdapter:
             return await extract(page, store.id, profile)
 
         url = resolved_url or template.replace("{p}", str(page_number))
+        response: Response | None = None
         if store.id == "flipkart":
             await self._goto_flipkart(page, url, profile, page_number)
         else:
-            await self._goto(page, url, profile)
+            response = await self._goto(page, url, profile)
         await wait_for_cloudflare(page)
+
+        if store.id == "amazon_in":
+            await self._check_amazon_interstitial(page, store, profile, url, page_number, response)
 
         for selector in profile.dismiss:
             # A cookie banner that is not there is the normal case, not a fault.
@@ -458,9 +483,64 @@ class BrowserAdapter:
 
         rows, method = await extract(page, store.id, profile)
         if not rows:
+            if store.id == "amazon_in":
+                await self._check_amazon_interstitial(
+                    page, store, profile, url, page_number, response, assume_no_results=True
+                )
             suffix = f"-p{page_number}" if page_number > 1 else ""
             await dump(page, f"{store.id}{suffix}")
         return rows, method
+
+    async def _check_amazon_interstitial(
+        self,
+        page: Page,
+        store: StoreConfig,
+        profile: StoreProfile,
+        requested_url: str,
+        page_number: int,
+        response: Response | None,
+        *,
+        assume_no_results: bool = False,
+    ) -> None:
+        if not assume_no_results and await _has_any_card(page, profile):
+            return
+
+        title = ""
+        with contextlib.suppress(Exception):
+            title = str(await page.title())
+        body_text = await _body_text(page)
+        match = detect_amazon_traffic_interstitial(body_text, title=title, has_results=False)
+        if match is None:
+            return
+
+        suffix = f"-p{page_number}" if page_number > 1 else ""
+        diag_name = f"{store.id}{suffix}"
+        await dump(page, diag_name)
+
+        status, response_meta = _extract_response_metadata(response)
+        status_note = f" (HTTP {status})" if status is not None else ""
+        reason = (
+            f"{store.id} hit Amazon rush-hour/traffic interstitial on p{page_number}{status_note}: "
+            f'"{match.matched_text}" -- diagnostics saved to diagnostics/{diag_name}.html and '
+            f"diagnostics/{diag_name}-interstitial.json"
+        )
+        dump_json(
+            f"{diag_name}-interstitial",
+            {
+                "store_id": store.id,
+                "page_number": page_number,
+                "reason": reason,
+                "matched_pattern": match.pattern,
+                "matched_text": match.matched_text,
+                "requested_url": sanitize_diagnostic_url(requested_url),
+                "final_url": sanitize_diagnostic_url(str(getattr(page, "url", "") or "")),
+                "page_title": title,
+                "page_text_excerpt": body_text.strip()[:1000],
+                "status": status,
+                "response_metadata": response_meta,
+            },
+        )
+        raise _StoreBlocked(reason)
 
     async def _goto_flipkart(self, page: Page, url: str, profile: StoreProfile, number: int) -> None:
         redirects: list[dict[str, str | int]] = []
@@ -498,7 +578,7 @@ class BrowserAdapter:
         finally:
             page.remove_listener("response", record)
 
-    async def _goto(self, page: Page, url: str, profile: StoreProfile) -> None:
+    async def _goto(self, page: Page, url: str, profile: StoreProfile) -> Response | None:
         """Navigate, degrading the readiness condition rather than losing the store.
 
         A store on the default makes exactly one goto call, as before -- the
@@ -516,12 +596,11 @@ class BrowserAdapter:
         learn nothing.
         """
         try:
-            await page.goto(url, wait_until=profile.wait_until, timeout=_GOTO_TIMEOUT_MS)
-            return
+            return await page.goto(url, wait_until=profile.wait_until, timeout=_GOTO_TIMEOUT_MS)
         except PlaywrightTimeoutError:
             if profile.wait_until == _DEFAULT_WAIT_UNTIL:
                 raise
-        await page.goto(url, wait_until=_DEFAULT_WAIT_UNTIL, timeout=_GOTO_TIMEOUT_MS)
+        return await page.goto(url, wait_until=_DEFAULT_WAIT_UNTIL, timeout=_GOTO_TIMEOUT_MS)
 
     def _render_ms_for(self, profile: StoreProfile) -> int:
         """How long to let the grid finish after scrolling.
@@ -641,6 +720,38 @@ def uses_click_paging(profile: StoreProfile, template: str) -> bool:
 
 class _NoMorePages(Exception):
     """The next-page control is gone or disabled -- the real end of a click-paged site."""
+
+
+class _StoreBlocked(Exception):
+    """The storefront served an explicit traffic/throttling interstitial."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+async def _has_any_card(page: Page, profile: StoreProfile) -> bool:
+    for selector in profile.card:
+        with contextlib.suppress(Exception):
+            if await page.locator(selector).count() > 0:
+                return True
+    return False
+
+
+def _extract_response_metadata(
+    response: Response | None,
+) -> tuple[int | None, dict[str, object]]:
+    if response is None:
+        return None, {}
+    raw_status = getattr(response, "status", None)
+    status = raw_status if isinstance(raw_status, int) and not isinstance(raw_status, bool) else None
+    raw_ok = getattr(response, "ok", None)
+    ok = raw_ok if isinstance(raw_ok, bool) else None
+    raw_url = getattr(response, "url", None)
+    resp_url = sanitize_diagnostic_url(raw_url) if isinstance(raw_url, str) else ""
+    raw_headers = getattr(response, "headers", None)
+    headers = safe_response_headers(raw_headers) if isinstance(raw_headers, Mapping) else {}
+    return status, {"url": resp_url, "ok": ok, "headers": headers}
 
 
 async def _body_text(page: Page) -> str:
