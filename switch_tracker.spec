@@ -58,14 +58,21 @@ a = Analysis(
     pathex=["src"],
     binaries=pw_binaries + config_binaries,
     datas=pw_datas + cert_datas + stealth_datas + app_datas + _browser_datas() + config_datas,
-        hiddenimports=pw_hidden + config_hidden + [
-        "switch_tracker.config",
-        "switch_tracker.config.stores",
-        "playwright_stealth",
-        "uvicorn.logging",
-        "uvicorn.protocols",
-        "uvicorn.lifespan",
-    ] + collect_submodules("switch_tracker.adapters"),
+    hiddenimports=(
+        pw_hidden
+        + config_hidden
+        + [
+            "switch_tracker.config",
+            "switch_tracker.config.stores",
+            "playwright_stealth",
+            "uvicorn.logging",
+            "uvicorn.protocols",
+            "uvicorn.lifespan",
+        ]
+        + collect_submodules("switch_tracker.adapters")
+        # Workers are imported dynamically by the dashboard's launcher.
+        + collect_submodules("switch_tracker.services")
+    ),
     hookspath=[],
     runtime_hooks=["packaging/runtime_hook_playwright.py"],
     excludes=["tkinter", "matplotlib", "numpy", "PIL"],
