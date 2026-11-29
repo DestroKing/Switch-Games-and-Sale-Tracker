@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from switch_tracker.adapters.browser.extract import Extracted
 from switch_tracker.adapters.browser.profiles import StoreProfile
@@ -13,6 +17,149 @@ if TYPE_CHECKING:
     from playwright.async_api import Page
 
     from switch_tracker.core.models import RawListing
+
+
+@dataclass(frozen=True, slots=True)
+class AmazonTrafficInterstitial:
+    """Matched Amazon.in rush-hour/traffic throttling interstitial."""
+
+    pattern: str
+    matched_text: str
+
+
+_AMAZON_TRAFFIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "rush_hour_exact",
+        re.compile(
+            r"it's\s+rush\s+hour\s+and\s+traffic\s+is\s+piling\s+up\s+on\s+(?:that|this)\s+page"
+            r"(?:\.\s*please\s+try\s+again\s+in\s+a\s+short\s+while\.?)?",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "rush_hour_traffic_retry",
+        re.compile(
+            r"\brush\s+hour\b.{0,120}\btraffic\b.{0,120}\b(?:piling\s+up|try\s+again|short\s+while)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "traffic_piling_up_page",
+        re.compile(
+            r"\btraffic\s+is\s+piling\s+up\s+on\s+(?:that|this)\s+page\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "high_traffic_retry",
+        re.compile(
+            r"\b(?:unusually\s+high|heavy)\s+traffic\b.{0,120}\bplease\s+try\s+again\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_SAFE_DIAGNOSTIC_HEADERS: frozenset[str] = frozenset(
+    {
+        "cache-control",
+        "content-language",
+        "content-type",
+        "date",
+        "location",
+        "retry-after",
+        "server",
+        "via",
+        "x-amz-cf-id",
+        "x-amz-cf-pop",
+        "x-amz-rid",
+        "x-cache",
+    }
+)
+
+_SENSITIVE_QUERY_PARTS: tuple[str, ...] = (
+    "token",
+    "password",
+    "passwd",
+    "secret",
+    "auth",
+    "apikey",
+    "api_key",
+    "cookie",
+    "session",
+)
+
+
+def _normalize_interstitial_text(text: str) -> str:
+    cleaned = text.replace("\u2019", "'").replace("\u2018", "'").replace("`", "'")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def detect_amazon_traffic_interstitial(
+    body_text: str,
+    title: str = "",
+    *,
+    has_results: bool = False,
+) -> AmazonTrafficInterstitial | None:
+    """Detect Amazon.in's rush-hour/traffic interstitial without false positives.
+
+    Context-gated: a page that already carries search-result cards is never
+    classified as blocked, even if a game title mentions "rush hour" or
+    "traffic". Legitimate empty search pages ("No results for ...") and
+    unrelated errors (404/500) do not match these patterns.
+    """
+    if has_results:
+        return None
+
+    combined = _normalize_interstitial_text(f"{title} {body_text}")
+    if not combined:
+        return None
+
+    for name, pattern in _AMAZON_TRAFFIC_PATTERNS:
+        match = pattern.search(combined)
+        if match:
+            return AmazonTrafficInterstitial(pattern=name, matched_text=match.group(0))
+    return None
+
+
+def safe_response_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Keep only allowlisted, non-sensitive response headers for diagnostics."""
+    if not headers:
+        return {}
+    return {
+        key.lower(): str(value)
+        for key, value in headers.items()
+        if key.lower() in _SAFE_DIAGNOSTIC_HEADERS
+    }
+
+
+def sanitize_diagnostic_url(url: str) -> str:
+    """Strip credentials and redact sensitive query parameters before logging."""
+    if not url:
+        return ""
+    split = urlsplit(url)
+    netloc = split.netloc.rsplit("@", 1)[-1] if "@" in split.netloc else split.netloc
+    query_pairs = parse_qsl(split.query, keep_blank_values=True)
+    has_sensitive = any(
+        any(part in key.lower() for part in _SENSITIVE_QUERY_PARTS) for key, _ in query_pairs
+    )
+    if netloc == split.netloc and not has_sensitive:
+        return url
+    redacted_query = (
+        urlencode(
+            [
+                (
+                    key,
+                    "[redacted]"
+                    if any(part in key.lower() for part in _SENSITIVE_QUERY_PARTS)
+                    else value,
+                )
+                for key, value in query_pairs
+            ]
+        )
+        if has_sensitive
+        else split.query
+    )
+    return urlunsplit((split.scheme, netloc, split.path, redacted_query, split.fragment))
 
 
 def _condition_for(profile: StoreProfile, row: Extracted) -> Condition:

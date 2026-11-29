@@ -664,3 +664,83 @@ class TestStoreOrdering:
 
         browser = [s.id for s in STORES if s.kind is AdapterKind.BROWSER]
         assert browser[0] == "playasia", browser
+
+
+class TestAmazonTrafficInterstitial:
+    """Detecting Amazon.in's rush-hour/traffic interstitial without false positives."""
+
+    def test_detects_exact_rush_hour_message(self) -> None:
+        from switch_tracker.adapters.browser.logic import detect_amazon_traffic_interstitial
+
+        body = (
+            "Amazon.in\n"
+            "It's rush hour and traffic is piling up on that page. "
+            "Please try again in a short while."
+        )
+        match = detect_amazon_traffic_interstitial(body, title="Amazon.in")
+        assert match is not None
+        assert "rush hour" in match.matched_text.lower()
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            (
+                "It\u2019s rush hour and traffic is piling up on that page.\n  "
+                "Please try again in a short while."
+            ),
+            "IT'S RUSH HOUR AND TRAFFIC IS PILING UP ON THIS PAGE. PLEASE TRY AGAIN IN A SHORT WHILE.",
+            "It's rush hour and heavy traffic is slowing down that page. Please try again in a short while.",
+            "Traffic is piling up on that page. Please try again in a short while.",
+            "We are experiencing unusually high traffic right now. Please try again in a few moments.",
+        ],
+    )
+    def test_detects_reasonable_variations(self, body: str) -> None:
+        from switch_tracker.adapters.browser.logic import detect_amazon_traffic_interstitial
+
+        match = detect_amazon_traffic_interstitial(body, title="Amazon.in")
+        assert match is not None
+
+    def test_normal_page_with_results_is_never_classified_as_blocked(self) -> None:
+        from switch_tracker.adapters.browser.logic import detect_amazon_traffic_interstitial
+
+        body = (
+            "1-16 of 42 results for Nintendo Switch Games\n"
+            "Rush Hour Traffic Jam - Nintendo Switch ₹2,499\n"
+            "It's rush hour and traffic is piling up on that page."
+        )
+        assert detect_amazon_traffic_interstitial(body, title="Amazon.in", has_results=True) is None
+
+    @pytest.mark.parametrize(
+        ("title", "body"),
+        [
+            (
+                "Amazon.in : nintendo switch games",
+                "No results for nintendo switch games. Try checking your spelling or use more general terms.",
+            ),
+            (
+                "Amazon.in : rush hour traffic",
+                "No results for rush hour traffic. Try checking your spelling or use more general terms.",
+            ),
+            (
+                "Amazon.in : traffic",
+                'No results for "traffic". Please try again with different keywords.',
+            ),
+            (
+                "Amazon.in : Nintendo Switch",
+                "Traffic Racer - Nintendo Switch Physical Edition ₹1,999",
+            ),
+            (
+                "Page Not Found",
+                "Sorry! We couldn't find that page. Try searching or go to Amazon's home page.",
+            ),
+            (
+                "Sorry! Something went wrong!",
+                "Something went wrong on our end. Please go back and try again.",
+            ),
+            ("", ""),
+        ],
+    )
+    def test_ignores_empty_search_normal_text_and_unrelated_errors(self, title: str, body: str) -> None:
+        from switch_tracker.adapters.browser.logic import detect_amazon_traffic_interstitial
+
+        assert detect_amazon_traffic_interstitial(body, title=title, has_results=False) is None
