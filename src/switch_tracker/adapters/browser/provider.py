@@ -8,15 +8,35 @@ Neither case is the adapter's business.
 
 from __future__ import annotations
 
+import sys
+
 from playwright.async_api import Browser, BrowserContext, Error, Playwright, async_playwright
 from playwright_stealth import Stealth
 
-_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-)
+_FALLBACK_CHROME_VERSION = "128.0.0.0"
 
 _STEALTH = "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
+
+
+def _user_agent_for(browser_version: str, platform: str = sys.platform) -> str:
+    """Build a truthful Chrome User-Agent matching the launched browser engine.
+
+    A hardcoded Chrome version silently drifts behind the installed browser,
+    causing User-Agent and Sec-CH-UA headers to disagree -- which Amazon.in
+    rejects with an HTTP 503 rush-hour error page.
+    """
+    major = browser_version.split(".", 1)[0]
+    version = f"{major}.0.0.0" if major.isdigit() else _FALLBACK_CHROME_VERSION
+    if platform == "darwin":
+        os_token = "Macintosh; Intel Mac OS X 10_15_7"
+    elif platform.startswith("linux"):
+        os_token = "X11; Linux x86_64"
+    else:
+        os_token = "Windows NT 10.0; Win64; x64"
+    return (
+        f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 "
+        f"(KHTML, like Gecko) Chrome/{version} Safari/537.36"
+    )
 
 
 class BrowserProvider:
@@ -69,7 +89,7 @@ class BrowserProvider:
     async def new_context(self) -> BrowserContext:
         browser = await self.browser()
         context = await browser.new_context(
-            user_agent=_USER_AGENT,
+            user_agent=_user_agent_for(browser.version),
             locale="en-IN",
             timezone_id="Asia/Kolkata",
             viewport={"width": 1440, "height": 960},
