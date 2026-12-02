@@ -251,6 +251,9 @@ class TestRealFeedTitles:
             "Bayonetta 2 Nintendo Switch (Includes Bayonetta Digital Code)",
             # designinfo: the box lists its controller next to the game card.
             "Nintendo Ring Fit Adventure Switch Game (Motion controller + Gamecard)",
+            # greeksaturn: steelbook editions with a game stay; only empty "no game" cases drop.
+            "Onimusha Way of the Sword Nintendo Switch 2 Steelbook Edition",
+            "No Game No Life Nintendo Switch",
         ],
     )
     def test_kept_as_games(self, title: str) -> None:
@@ -288,6 +291,11 @@ class TestRealFeedTitles:
                 ProductKind.ACCESSORY,
             ),
             ("Game Gun TNS-2159 | Nintendo Switch Shooting Grip | FPS Game Accessory", ProductKind.ACCESSORY),
+            # greeksaturn, live: empty steelbook case sold without the cartridge.
+            (
+                "Dragon Ball Z Kakarot Nintendo Switch Steelbook Brand New Fast Ship No Game",
+                ProductKind.ACCESSORY,
+            ),
         ],
     )
     def test_dropped_as_not_games(self, title: str, kind: ProductKind) -> None:
@@ -433,6 +441,9 @@ class TestNormaliseTitle:
 
     def test_strips_condition_words(self) -> None:
         assert normalise_title("Mario Kart 8 Deluxe - Brand New Sealed") == "mario kart 8 deluxe"
+
+    def test_strips_ready_stock_storefront_suffix(self) -> None:
+        assert normalise_title("Ys Origin Nintendo Switch Ready stock") == "ys origin"
 
     def test_collapses_whitespace_and_punctuation(self) -> None:
         assert normalise_title("  Metroid   Dread!!  ") == "metroid dread"

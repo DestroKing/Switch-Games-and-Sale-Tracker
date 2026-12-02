@@ -173,6 +173,10 @@ ACCESSORY = _patterns(
     # and "Sportswear for N-S ... Gaming & Workout Apparel" (at Rs 0).
     r"\b(bag|pouch)\b",
     r"\b(apparel|sportswear)\b",
+    # GreekSaturn, live: "Dragon Ball Z Kakarot Nintendo Switch Steelbook Brand
+    # New Fast Ship No Game" -- empty steelbook/case sold without the cartridge.
+    # Negative lookahead preserves titles like "No Game No Life".
+    r"\bno\s+game\b(?!\s+no\s+life)",
 )
 
 DIGITAL = _patterns(
@@ -418,6 +422,7 @@ NOISE = _patterns(
     r"\b(video\s*)?game(s)?\b",
     r"\b(cartridge|cart|physical|standard|edition)\b",
     r"\b(pre[- ]?owned|used|new|sealed|import|brand\s*new|open\s*box)\b",
+    r"\bready\s+stock\b",
     r"\bfor\s+nintendo\b",
 )
 

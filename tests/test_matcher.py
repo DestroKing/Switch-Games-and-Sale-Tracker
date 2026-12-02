@@ -146,6 +146,8 @@ class TestMatchKey:
             # The physical format, said three ways (Flipkart, hadiro, live).
             ("PRAGMATA (Game-Key Card) for Nintendo Switch 2", "Pragmata - Nintendo Switch 2"),
             ("Princess Peach Showtime Nintendo Game Card", "Princess Peach Showtime! Nintendo Switch"),
+            # Stock-availability suffix appended to titles (greeksaturn, live).
+            ("Ys Origin Nintendo Switch Ready stock", "Ys Origin - Nintendo Switch"),
         ],
     )
     def test_merges_spellings_of_one_game(self, a: str, b: str) -> None:

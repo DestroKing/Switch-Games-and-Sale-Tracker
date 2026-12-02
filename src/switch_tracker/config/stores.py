@@ -280,6 +280,21 @@ STORES: tuple[StoreConfig, ...] = (
         collections=("nintendo-switch-games", "nintendo-switch-2"),
         note="Slugs confirmed against its live /collections.json.",
     ),
+    StoreConfig(
+        id="greeksaturn",
+        name="GreekSaturn",
+        base_url="https://greeksaturn.com",
+        kind=AdapterKind.SHOPIFY,
+        currency="INR",
+        tier=2,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        collections=("nintendo-switch", "nintendo-switch-2-collection"),
+        note=(
+            "Indian Shopify retailer scoped to its two Switch games collections; "
+            "excludes nintendo-switch-consoles-collection-and-accessories and other platforms."
+        ),
+    ),
     # ---- Tier 1: browser automation. No public product API. ----
     StoreConfig(
         id="playasia",
