@@ -24,7 +24,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 class TestShippedList:
     def test_carries_every_store(self) -> None:
-        assert len(STORES) == 25
+        assert len(STORES) == 26
 
     def test_ids_are_unique(self) -> None:
         """store.id is a primary key; a duplicate would silently merge two shops."""
@@ -211,6 +211,21 @@ class TestHobbyall:
         assert store.search_urls == ()
 
 
+class TestGreekSaturn:
+    def test_greeksaturn_is_a_scoped_indian_shopify_store(self) -> None:
+        store = next(s for s in STORES if s.id == "greeksaturn")
+        assert store.name == "GreekSaturn"
+        assert store.base_url == "https://greeksaturn.com"
+        assert store.kind is AdapterKind.SHOPIFY
+        assert store.currency == "INR"
+        assert store.tier == 2
+        assert store.enabled is True
+        assert store.ships_from_abroad is False
+        assert store.platform_hint is Platform.SWITCH
+        assert store.collections == ("nintendo-switch", "nintendo-switch-2-collection")
+        assert store.search_urls == ()
+
+
 class TestOverrides:
     def test_the_overrides_file_lives_in_the_data_dir_not_the_working_directory(self, data_dir: Path) -> None:
         """The bug this design removes.
@@ -256,7 +271,7 @@ class TestOverrides:
         """
         paths.overrides_path().write_text("{not json at all")
         assert overrides.read() == {}
-        assert len(overrides.active_stores()) == 25
+        assert len(overrides.active_stores()) == 26
 
     def test_reset_clears_every_correction(self, data_dir: Path) -> None:
         overrides.set_override("nistore", enabled=False)
@@ -272,4 +287,4 @@ class TestOverrides:
     def test_ignores_a_correction_for_an_unknown_store(self, data_dir: Path) -> None:
         """A stale entry from a renamed store must not invent a phantom store."""
         paths.overrides_path().write_text(json.dumps({"ghost_store": {"enabled": False}}))
-        assert len(overrides.active_stores()) == 25
+        assert len(overrides.active_stores()) == 26
