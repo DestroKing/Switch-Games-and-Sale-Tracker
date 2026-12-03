@@ -181,6 +181,12 @@ ACCESSORY = _patterns(
     # New Fast Ship No Game" -- empty steelbook/case sold without the cartridge.
     # Negative lookahead preserves titles like "No Game No Life".
     r"\bno\s+game\b(?!\s+no\s+life)",
+    # Amazon.in, live: "SwitchDeck 4K HDMI KVM Switch by Sewell" (not a console).
+    r"\b(?:kvm|hdmi)\s+(?:kvm\s+)?switch\b",
+    # Play-Asia, live: "Protective Filter for Nintendo Switch" & "FPS Stick for
+    # Nintendo Switch Pro-Con" (screen protector / thumbstick grip).
+    r"\bprotective\s+filter\b",
+    r"\bfps\s+stick\b",
 )
 
 DIGITAL = _patterns(

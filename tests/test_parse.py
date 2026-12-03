@@ -301,6 +301,14 @@ class TestRealFeedTitles:
                 "Dragon Ball Z Kakarot Nintendo Switch Steelbook Brand New Fast Ship No Game",
                 ProductKind.ACCESSORY,
             ),
+            # amazon_in, live: HDMI KVM switch is not a Nintendo Switch game.
+            (
+                "SwitchDeck 4K HDMI KVM Switch by Sewell, Switch Easily Between Two PCs",
+                ProductKind.ACCESSORY,
+            ),
+            # playasia, live: screen protector & thumbstick grip.
+            ("Protective Filter for Nintendo Switch (Japan)", ProductKind.ACCESSORY),
+            ("FPS Stick for Nintendo Switch Pro-Con (Ink Violet/Ink Yellow)", ProductKind.ACCESSORY),
         ],
     )
     def test_dropped_as_not_games(self, title: str, kind: ProductKind) -> None:

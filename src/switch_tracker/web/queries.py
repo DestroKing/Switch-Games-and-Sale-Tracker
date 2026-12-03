@@ -164,9 +164,11 @@ _NTH_LATEST_ID = """(
 #: partial or failed run can miss a listing that is still for sale.
 #:
 #: CONTRACT: like _LATEST_ID, expects aliases ``l`` and ``latest``.
-_IN_STOCK = """(latest.in_stock = 1 AND latest.run_id >= COALESCE((
+_STILL_LISTED = """(latest.run_id >= COALESCE((
     SELECT MAX(rs.run_id) FROM run_store rs WHERE rs.store_id = l.store_id AND rs.status = 'ok'
 ), 0))"""
+
+_IN_STOCK = f"(latest.in_stock = 1 AND {_STILL_LISTED})"
 
 _LATEST_ID = _NTH_LATEST_ID.format(n=0)
 _PREVIOUS_ID = _NTH_LATEST_ID.format(n=1)
@@ -224,10 +226,12 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     where, params = _filters(query)
     if query.sort == "change":
         # Sorting by movement is most useful as a view of actual movers.
-        # Apply this before COUNT and LIMIT so pagination stays consistent.
+        # Apply this before COUNT and LIMIT so pagination stays consistent,
+        # and exclude delisted rows so this view agrees with movers().
         where.append("previous.inr_price IS NOT NULL")
         where.append("previous.inr_price != 0")
         where.append("latest.inr_price != previous.inr_price")
+        where.append(_STILL_LISTED)
         where.append(f"ABS({_CHANGE_PCT}) > ?")
         params.append(MIN_CHANGE_PCT)
 
@@ -264,6 +268,7 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             f"    WHEN previous.inr_price IS NOT NULL "
             f"         AND previous.inr_price != 0 "
             f"         AND latest.inr_price IS NOT NULL "
+            f"         AND {_STILL_LISTED} "
             f"         AND ABS({_CHANGE_PCT}) > {MIN_CHANGE_PCT} "
             f"    THEN {_CHANGE_PCT} "
             f"    ELSE NULL "

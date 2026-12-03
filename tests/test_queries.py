@@ -571,6 +571,10 @@ class TestMovers:
             "VALUES (2, 'nistore', 'ok', 1, 100), (3, 'nistore', 'ok', 10, 100)"
         )
         assert queries.movers(conn) == []
+        # listings(sort="change") and change_pct must agree with movers().
+        assert queries.listings(conn, queries.ListingQuery(sort="change"))["total"] == 0
+        rows = queries.listings(conn, queries.ListingQuery())["rows"]
+        assert rows[0]["change_pct"] is None
 
     def test_keeps_movers_when_store_fails_in_a_later_run_and_marks_them_stale(self, conn) -> None:
         """A failed run must not erase a store's last valid movers, but the UI

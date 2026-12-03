@@ -293,27 +293,58 @@ class CollectService:
                 # other protection the dashboard has.
                 if not _is_web_url(item.url):
                     continue
-                row = self._conn.execute(
-                    "INSERT INTO listing (store_id, sku, url, raw_title, platform, region, "
-                    "condition, image_url, first_seen, last_seen) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(store_id, sku) DO UPDATE SET url=excluded.url, "
-                    "raw_title=excluded.raw_title, platform=excluded.platform, "
-                    "region=excluded.region, condition=excluded.condition, "
-                    "last_seen=excluded.last_seen RETURNING id",
-                    (
-                        store.id,
-                        item.sku,
-                        item.url,
-                        item.title,
-                        str(item.platform),
-                        str(item.region),
-                        str(item.condition),
-                        item.image_url,
-                        now,
-                        now,
-                    ),
+                # Prevent mutable merchant SKU edits (seen live on nekavo and
+                # nistore) from minting duplicate rows and splitting price
+                # history: if (store_id, sku) is new, reuse an existing listing
+                # with the exact same (store_id, url, region) and update its sku.
+                existing_by_sku = self._conn.execute(
+                    "SELECT id FROM listing WHERE store_id = ? AND sku = ?",
+                    (store.id, item.sku),
                 ).fetchone()
+                if existing_by_sku is None:
+                    existing_by_url = self._conn.execute(
+                        "SELECT id FROM listing WHERE store_id = ? AND url = ? AND region = ? "
+                        "ORDER BY last_seen DESC, id DESC LIMIT 1",
+                        (store.id, item.url, str(item.region)),
+                    ).fetchone()
+                else:
+                    existing_by_url = None
+
+                if existing_by_url is not None:
+                    row = self._conn.execute(
+                        "UPDATE listing SET sku=?, raw_title=?, platform=?, condition=?, "
+                        "last_seen=? WHERE id=? RETURNING id",
+                        (
+                            item.sku,
+                            item.title,
+                            str(item.platform),
+                            str(item.condition),
+                            now,
+                            existing_by_url["id"],
+                        ),
+                    ).fetchone()
+                else:
+                    row = self._conn.execute(
+                        "INSERT INTO listing (store_id, sku, url, raw_title, platform, region, "
+                        "condition, image_url, first_seen, last_seen) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(store_id, sku) DO UPDATE SET url=excluded.url, "
+                        "raw_title=excluded.raw_title, platform=excluded.platform, "
+                        "region=excluded.region, condition=excluded.condition, "
+                        "last_seen=excluded.last_seen RETURNING id",
+                        (
+                            store.id,
+                            item.sku,
+                            item.url,
+                            item.title,
+                            str(item.platform),
+                            str(item.region),
+                            str(item.condition),
+                            item.image_url,
+                            now,
+                            now,
+                        ),
+                    ).fetchone()
                 if row is None:
                     continue
 
