@@ -396,11 +396,16 @@ class TestWatchStatus:
         # D: in-stock, not lowest ever (alphabetically after Beta)
         add_listing(conn, 5, "nistore", "Delta InStock")
         add_price(conn, 5, 1, 3000, at="2026-01-01T00:00:00Z")
+        # C2: lowercase title between Beta and Delta to pin case-insensitive sorting
+        add_listing(conn, 6, "nistore", "charlie instock")
+        add_price(conn, 6, 1, 3000, at="2026-01-01T00:00:00Z")
         matcher.rematch(conn)
 
         items = [
             {"game": "alpha oos", "platform": "SWITCH", "target": 5000},
+            {"game": "aa no offers", "platform": "SWITCH", "target": 5000},
             {"game": "delta instock", "platform": "SWITCH", "target": 1000},
+            {"game": "charlie instock", "platform": "SWITCH", "target": 1000},
             {"game": "beta instock", "platform": "SWITCH", "target": 1000},
             {"game": "gamma lowest", "platform": "SWITCH", "target": 1000},
             {"game": "zeta hit", "platform": "SWITCH", "target": 2500},
@@ -409,8 +414,10 @@ class TestWatchStatus:
         assert ordered == [
             "zeta hit",  # 1. target hit
             "gamma lowest",  # 2. LOWEST EVER
-            "beta instock",  # 3. in-stock (alphabetical)
-            "delta instock",  # 3. in-stock (alphabetical)
+            "beta instock",  # 3. in-stock (case-insensitive alpha)
+            "charlie instock",  # 3. in-stock (lowercase sorts between Beta and Delta)
+            "delta instock",  # 3. in-stock (case-insensitive alpha)
+            "aa no offers",  # 4. no offers (best=None) sorted with non-in-stock
             "alpha oos",  # 4. out-of-stock
         ]
 
@@ -485,6 +492,12 @@ class TestHealth:
         conn.execute("INSERT INTO run_store VALUES (1,'amazon','failed',0,120,'blocked')")
         [amazon] = queries.health(conn)["stores"]
         assert amazon["last_ok_at"] is None
+
+    def test_last_ok_at_falls_back_to_started_at_when_run_is_in_progress(self, conn) -> None:
+        conn.execute("INSERT INTO run (id, started_at, finished_at) VALUES (1, '2026-08-01T00:00:00Z', NULL)")
+        conn.execute("INSERT INTO run_store VALUES (1,'nistore','ok',42,500,NULL)")
+        [nistore] = queries.health(conn)["stores"]
+        assert nistore["last_ok_at"] == "2026-08-01T00:00:00Z"
 
 
 class TestListings:

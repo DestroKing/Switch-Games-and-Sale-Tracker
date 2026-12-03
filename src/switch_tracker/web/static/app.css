@@ -286,6 +286,7 @@ input[type="checkbox"] {
 .section-head h2 {
   font-size: var(--t-label); text-transform: uppercase; letter-spacing: 0.09em;
   color: var(--ink-2); margin: 0; font-weight: 600;
+  scroll-margin-top: calc(var(--topbar-h) + var(--s3));
 }
 .section-head .sub { color: var(--ink-3); font-size: var(--t-sm); }
 .section-head .spacer { flex: 1 1 auto; }

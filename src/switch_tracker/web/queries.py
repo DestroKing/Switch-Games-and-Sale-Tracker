@@ -126,17 +126,23 @@ def health(conn: sqlite3.Connection) -> dict[str, Any]:
             SELECT rs.store_id, s.name, s.tier, rs.status, rs.listings_found, rs.duration_ms,
                    rs.detail, rs.run_id,
                    (
-                       SELECT MAX(COALESCE(r_ok.finished_at, r_ok.started_at))
+                       SELECT COALESCE(r_ok.finished_at, r_ok.started_at)
                        FROM run_store rs_ok
                        JOIN run r_ok ON r_ok.id = rs_ok.run_id
-                       WHERE rs_ok.store_id = rs.store_id AND rs_ok.status = 'ok'
+                       WHERE rs_ok.store_id = s.id AND rs_ok.status = 'ok'
+                       ORDER BY rs_ok.run_id DESC
+                       LIMIT 1
                    ) AS last_ok_at
-            FROM run_store rs
-            JOIN store s ON s.id = rs.store_id
+            FROM store s
+            JOIN run_store rs
+              ON rs.store_id = s.id
+             AND rs.run_id = (
+                 SELECT rs2.run_id FROM run_store rs2
+                 WHERE rs2.store_id = s.id
+                 ORDER BY rs2.run_id DESC
+                 LIMIT 1
+             )
             WHERE s.enabled = 1
-              AND rs.run_id = (
-                  SELECT MAX(rs2.run_id) FROM run_store rs2 WHERE rs2.store_id = rs.store_id
-              )
             ORDER BY s.tier, rs.listings_found DESC
             """
         )

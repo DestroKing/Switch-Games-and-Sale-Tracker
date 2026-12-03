@@ -360,6 +360,8 @@ $("stats").addEventListener("click", (e) => {
   e.preventDefault();
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+  target.focus({ preventScroll: true });
 });
 
 function paintCollector() {
@@ -410,6 +412,7 @@ function paintCollector() {
   }).join("") ||
     '<div class="empty"><b>Nothing collected yet</b>Press “Collect prices” to fill this in.</div>';
 
+  const refocusToggle = document.activeElement?.id === "collectorToggle";
   const existingToggle = $("collectorToggle");
   if (existingToggle) existingToggle.remove();
   if (ordered.length > previewCount) {
@@ -418,11 +421,13 @@ function paintCollector() {
       `<button class="showall" id="collectorToggle" type="button" aria-expanded="${collectorExpanded}">` +
       (collectorExpanded ? "Show fewer" : `Show all ${ordered.length} stores`) + `</button>`
     );
-    $("collectorToggle").addEventListener("click", () => {
+    const toggle = $("collectorToggle");
+    toggle.addEventListener("click", () => {
       collectorExpanded = !collectorExpanded;
       paintCollector();
       if (!collectorExpanded) $("collectorHead").scrollIntoView({ block: "nearest" });
     });
+    if (refocusToggle) toggle.focus({ preventScroll: true });
   }
 }
 
@@ -881,13 +886,14 @@ const offersLabel = (g) => {
  *  history -- "lowest ever" when it IS the all-time low (only with 2+ runs of
  *  history; see queries.games), otherwise the low it has been, if lower. That
  *  answers "is this a good price?" without opening the chart. */
-function priceCell(best, lowest, atLowest) {
+function priceCell(best, lowest, atLowest, extraClass = "") {
   const note = atLowest
     ? '<span class="tag low">lowest ever</span>'
     : lowest !== null && lowest !== undefined && best !== null && lowest < best
       ? `<span class="lowest">lowest ${inr(lowest)}</span>`
       : "";
-  return `<td class="num price">${inr(best)}${note ? `<span class="price-note">${note}</span>` : ""}</td>`;
+  const cls = extraClass ? `num price ${extraClass}` : "num price";
+  return `<td class="${cls}">${inr(best)}${note ? `<span class="price-note">${note}</span>` : ""}</td>`;
 }
 
 function gameRowHtml(g) {
@@ -1151,12 +1157,21 @@ function paintWatch() {
   const active = document.activeElement;
   // data-cond too: the Any/New pair share classes and game, so without it the
   // refocus would land on "Any" after pressing "New".
-  const refocus = active && $("watch").contains(active) && active.dataset.game
-    ? `.${[...active.classList].join(".")}[data-game="${CSS.escape(active.dataset.game)}"]` +
-      `[data-platform="${CSS.escape(active.dataset.platform)}"]` +
-      (active.dataset.cond ? `[data-cond="${CSS.escape(active.dataset.cond)}"]` : "") +
-      (active.dataset.shops ? `[data-shops="${CSS.escape(active.dataset.shops)}"]` : "")
-    : null;
+  let refocus = null;
+  if (active && $("watch").contains(active)) {
+    if (active.dataset.game) {
+      refocus = `.${[...active.classList].join(".")}[data-game="${CSS.escape(active.dataset.game)}"]` +
+        `[data-platform="${CSS.escape(active.dataset.platform)}"]` +
+        (active.dataset.cond ? `[data-cond="${CSS.escape(active.dataset.cond)}"]` : "") +
+        (active.dataset.shops ? `[data-shops="${CSS.escape(active.dataset.shops)}"]` : "");
+    } else if (active.dataset.wfilter) {
+      refocus = `#watchFilter button[data-wfilter="${CSS.escape(active.dataset.wfilter)}"]`;
+    } else if (active.id === "watchToggle") {
+      refocus = "#watchToggle";
+    } else if (active.id === "watchClearFilter") {
+      refocus = '#watchFilter button[data-wfilter="all"]';
+    }
+  }
 
   if (!watched.length) {
     $("watch").innerHTML = `<div class="empty compact"><b>Nothing watched yet</b>
@@ -1181,6 +1196,7 @@ function paintWatch() {
       `<div class="empty compact"><b>No deals or target hits right now</b>
         None of your ${watched.length} watched games are at target or lowest ever.
         <button type="button" class="linkish" id="watchClearFilter">Show all watched</button></div>`;
+    if (refocus) $("watch").querySelector(refocus)?.focus({ preventScroll: true });
     return;
   }
 
@@ -1198,7 +1214,7 @@ function paintWatch() {
       // The game the server resolved the watch to: an old key follows its redirect.
       const key = b?.game ?? w.game;
       const priceHtml = b
-        ? priceCell(b.best_price, b.lowest_ever, b.at_lowest).replace('<td class="num price">', '<td class="num price watch-price">')
+        ? priceCell(b.best_price, b.lowest_ever, b.at_lowest, "watch-price")
         : '<td class="num price watch-price">—</td>';
       return `<tr class="${w.hit ? "is-deal" : ""}">
         <td class="title-cell watch-title"><div class="clamp"><button type="button" class="linkish name show-game"
