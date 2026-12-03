@@ -57,9 +57,9 @@ def select_stores(stores: Sequence[StoreConfig], only: tuple[str, ...]) -> list[
 class CollectService:
     #: A BACKSTOP for HTTP stores, like the browser one below: hitting it
     #: cancels the store and discards everything it fetched. The adapters stop
-    #: themselves first (WooAdapter.TIME_BUDGET_S, 300s) and return Partial.
-    #: It was 180s, which an unscoped HG World walk (~137s on a good day) could
-    #: cross with a couple of slow pages -- saving no HG World listings at all.
+    #: themselves first (WooAdapter.TIME_BUDGET_S, 240s) and return Partial.
+    #: Kept 120s above TIME_BUDGET_S so even a worst-case 3x35s+backoff request
+    #: started near the budget edge finishes before the hard deadline cancels it.
     DEFAULT_HTTP_DEADLINE_S = 360.0
     #: A browser store pages for as long as the site's own signal keeps
     #: working, so its budget has to cover a genuinely large catalogue rather
@@ -282,6 +282,10 @@ class CollectService:
         """
         now = now_iso()
         saved = 0
+        # Listing IDs already persisted in this run. Prevents the SKU-rename
+        # URL fallback below from collapsing two distinct SKUs that legitimately
+        # share a URL in the same run.
+        claimed_ids: set[int] = set()
         self._conn.execute("BEGIN")
         try:
             for item in listings:
@@ -293,29 +297,64 @@ class CollectService:
                 # other protection the dashboard has.
                 if not _is_web_url(item.url):
                     continue
-                row = self._conn.execute(
-                    "INSERT INTO listing (store_id, sku, url, raw_title, platform, region, "
-                    "condition, image_url, first_seen, last_seen) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(store_id, sku) DO UPDATE SET url=excluded.url, "
-                    "raw_title=excluded.raw_title, platform=excluded.platform, "
-                    "region=excluded.region, condition=excluded.condition, "
-                    "last_seen=excluded.last_seen RETURNING id",
-                    (
-                        store.id,
-                        item.sku,
-                        item.url,
-                        item.title,
-                        str(item.platform),
-                        str(item.region),
-                        str(item.condition),
-                        item.image_url,
-                        now,
-                        now,
-                    ),
+                # Prevent mutable merchant SKU edits (seen live on nekavo and
+                # nistore) from minting duplicate rows and splitting price
+                # history: if (store_id, sku) is new, reuse an unclaimed
+                # existing listing with the exact same (store_id, url, region,
+                # platform, condition) and update its sku in place.
+                existing_by_sku = self._conn.execute(
+                    "SELECT id FROM listing WHERE store_id = ? AND sku = ?",
+                    (store.id, item.sku),
                 ).fetchone()
+                existing_by_url = None
+                if existing_by_sku is None:
+                    candidates = self._conn.execute(
+                        "SELECT id FROM listing "
+                        "WHERE store_id = ? AND url = ? AND region = ? "
+                        "  AND platform = ? AND condition = ? "
+                        "ORDER BY last_seen DESC, id DESC",
+                        (store.id, item.url, str(item.region), str(item.platform), str(item.condition)),
+                    ).fetchall()
+                    existing_by_url = next((c for c in candidates if c["id"] not in claimed_ids), None)
+
+                if existing_by_url is not None:
+                    row = self._conn.execute(
+                        "UPDATE listing SET sku=?, raw_title=?, platform=?, condition=?, "
+                        "last_seen=? WHERE id=? RETURNING id",
+                        (
+                            item.sku,
+                            item.title,
+                            str(item.platform),
+                            str(item.condition),
+                            now,
+                            existing_by_url["id"],
+                        ),
+                    ).fetchone()
+                else:
+                    row = self._conn.execute(
+                        "INSERT INTO listing (store_id, sku, url, raw_title, platform, region, "
+                        "condition, image_url, first_seen, last_seen) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(store_id, sku) DO UPDATE SET url=excluded.url, "
+                        "raw_title=excluded.raw_title, platform=excluded.platform, "
+                        "region=excluded.region, condition=excluded.condition, "
+                        "last_seen=excluded.last_seen RETURNING id",
+                        (
+                            store.id,
+                            item.sku,
+                            item.url,
+                            item.title,
+                            str(item.platform),
+                            str(item.region),
+                            str(item.condition),
+                            item.image_url,
+                            now,
+                            now,
+                        ),
+                    ).fetchone()
                 if row is None:
                     continue
+                claimed_ids.add(row["id"])
 
                 inr, rate_date = (
                     self._fx.to_inr(item.native_price, item.native_currency)

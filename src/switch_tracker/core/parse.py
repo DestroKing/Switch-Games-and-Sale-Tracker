@@ -22,7 +22,10 @@ from switch_tracker.core.models import Classification, Condition, Platform, Prod
 # silently, with no error -- on any store that writes prices that way, which
 # is common on Indian storefronts.
 _CURRENCY_MARKER = re.compile(r"₹|\brs\.?|\binr\b", re.IGNORECASE)
-_NON_NUMERIC = re.compile(r"[^\d.,]")
+# Take the first numeric token rather than stripping spaces and concatenating
+# adjacent prices (e.g. "₹6,799.00 ₹6,999.00" in a single price container
+# previously became "6799.006999.00" -> 6799.006999).
+_FIRST_NUMERIC = re.compile(r"\d[\d.,]*")
 # Mimics JavaScript's Number.parseFloat, which takes the longest valid numeric
 # prefix and ignores the rest. Python's float() raises instead, so a value like
 # "4.4.9" would become an exception where taking the prefix yields 4.4.
@@ -48,9 +51,10 @@ def parse_price(raw: str | float | None) -> float | None:
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         return float(raw) if isfinite(raw) else None
 
-    cleaned = _NON_NUMERIC.sub("", _CURRENCY_MARKER.sub(" ", str(raw))).strip()
-    if not cleaned:
+    match = _FIRST_NUMERIC.search(_CURRENCY_MARKER.sub(" ", str(raw)))
+    if match is None:
         return None
+    cleaned = match.group(0)
 
     last_comma = cleaned.rfind(",")
     last_dot = cleaned.rfind(".")
@@ -177,6 +181,12 @@ ACCESSORY = _patterns(
     # New Fast Ship No Game" -- empty steelbook/case sold without the cartridge.
     # Negative lookahead preserves titles like "No Game No Life".
     r"\bno\s+game\b(?!\s+no\s+life)",
+    # Amazon.in, live: "SwitchDeck 4K HDMI KVM Switch by Sewell" (not a console).
+    r"\b(?:kvm|hdmi)\s+(?:kvm\s+)?switch\b",
+    # Play-Asia, live: "Protective Filter for Nintendo Switch" & "FPS Stick for
+    # Nintendo Switch Pro-Con" (screen protector / thumbstick grip).
+    r"\bprotective\s+filter\b",
+    r"\bfps\s+stick\b",
 )
 
 DIGITAL = _patterns(

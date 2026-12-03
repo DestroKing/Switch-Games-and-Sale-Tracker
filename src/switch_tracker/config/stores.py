@@ -10,7 +10,7 @@ by probe entirely; there is no API for it to detect.
 
 from __future__ import annotations
 
-from switch_tracker.core.models import AdapterKind, Platform, StoreConfig
+from switch_tracker.core.models import AdapterKind, Platform, Region, StoreConfig
 
 STORES: tuple[StoreConfig, ...] = (
     StoreConfig(
@@ -100,38 +100,20 @@ STORES: tuple[StoreConfig, ...] = (
         currency="INR",
         tier=2,
         enabled=True,
-        # NO platform_hint, and NO collections. Both absences are load-bearing
-        # and neither is an oversight -- see scripts/check_stores.py --probe.
+        # Cloudflare 403s the Store API's `category=` parameter on this host by
+        # every route, and walking the entire ~1,889-product catalogue unscoped
+        # (~4-7 MB JSON per page, 19 pages) routinely hits the 300s/360s timeout.
+        # However, `?search=switch` answers 200 (~475 products, 5 pages) and
+        # covers both Switch and Switch 2 titles cleanly.
         #
-        # Cloudflare 403s the Store API's `category=` parameter on this host,
-        # by ANY route: term id or slug, v1 or legacy path, per_page 100 or 10,
-        # and `collection-data?category=` too. It is the PARAMETER, not the
-        # word -- `?note=category` answers 200, and a repeated bare baseline
-        # still answers 200 with x-wp-total=1596, so it is not rate limiting.
-        # `category_id=` answers 200 but WordPress ignores unknown params, so
-        # it returns the unfiltered catalogue; wp/v2/product?product_cat= does
-        # filter correctly but carries no price field. So category scoping is
-        # genuinely unavailable here, and the whole 1596-product catalogue
-        # (~16 pages at PER_PAGE=100) is the only route to this store's games.
-        #
-        # Which is exactly why the hint has to go. This is a general
-        # electronics shop -- its unfiltered head is a SteamOS PC, two DJI
-        # microphones and an Android gamepad -- and an unscoped fetch makes the
-        # classifier the ONLY thing standing between that and the price
-        # history. A hint means "assume Switch when the text names no console",
-        # which on 1596 mixed products quietly relabels every terse-titled
-        # accessory as a Switch game. Same reasoning as `designinfo` below.
-        #
-        # The trade, stated: a Switch game whose title never says "switch" is
-        # now missed. Acceptable -- this store's own titles are verbose
-        # ("FC 27 Nintendo Switch", "Sonic Forces Nintendo Switch Standard
-        # Edition"), and a missed row is recoverable where a poisoned series
-        # is not.
+        # `platform_hint` stays unset: search results still include consoles,
+        # controllers, and accessories, so the classifier must require an
+        # explicit Switch game signal rather than assuming every hit is a game.
+        search_queries=("switch",),
         note=(
-            "Cloudflare blocks the Store API category= filter by every route, so this store is "
-            "fetched unscoped (~16 pages, 1596 products) and sieved by the classifier. "
-            "platform_hint is deliberately unset: it is a general electronics shop, and an "
-            "unscoped fetch plus a hint would relabel accessories as Switch games."
+            "Cloudflare blocks the Store API category= filter, while search=switch "
+            "answers 200 (~5 pages instead of 19 unscoped pages that timed out). "
+            "platform_hint is deliberately unset so accessories/consoles are filtered out."
         ),
     ),
     StoreConfig(
@@ -293,6 +275,66 @@ STORES: tuple[StoreConfig, ...] = (
         note=(
             "Indian Shopify retailer scoped to its two Switch games collections; "
             "excludes nintendo-switch-consoles-collection-and-accessories and other platforms."
+        ),
+    ),
+    StoreConfig(
+        id="sameo",
+        name="Sameo",
+        base_url="https://sameo.in",
+        kind=AdapterKind.SHOPIFY,
+        currency="INR",
+        tier=2,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        collections=("nintendo-switch",),
+        note="Indian Shopify retailer scoped to its Nintendo Switch games collection.",
+    ),
+    StoreConfig(
+        id="sahnienterprises",
+        name="Sahni Enterprises",
+        base_url="https://www.sahnienterprises.in",
+        kind=AdapterKind.SHOPIFY,
+        currency="INR",
+        tier=2,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        collections=("nintendo-switch-1-games", "nintendo-switch-2-games"),
+        note="Indian Shopify retailer scoped to its Switch 1 and Switch 2 games collections.",
+    ),
+    StoreConfig(
+        id="pnpgamesonline",
+        name="PNP Games",
+        base_url="https://pnpgamesonline.com",
+        kind=AdapterKind.WOOCOMMERCE,
+        currency="CAD",
+        tier=2,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        ships_from_abroad=True,
+        default_region=Region.US,
+        collections=("switch", "switch-2"),
+        note=(
+            "Canadian WooCommerce import store quoting CAD; scoped to its Switch and "
+            "Switch 2 categories. Untagged stock defaults to US (ESRB) while explicit "
+            "(EU)/(JP) tags in titles still override it."
+        ),
+    ),
+    StoreConfig(
+        id="videogamesplus",
+        name="VideoGamesPlus",
+        base_url="https://videogamesplus.ca",
+        kind=AdapterKind.SHOPIFY,
+        currency="CAD",
+        tier=2,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        ships_from_abroad=True,
+        default_region=Region.US,
+        collections=("all-nintendo-switch", "all-nintendo-switch-2"),
+        note=(
+            "Canadian Shopify import store quoting CAD; scoped to its Switch and "
+            "Switch 2 collections. Untagged stock defaults to US (ESRB) while explicit "
+            "[EU Import]/(JPN Import) tags in titles still override it."
         ),
     ),
     # ---- Tier 1: browser automation. No public product API. ----
@@ -493,5 +535,85 @@ STORES: tuple[StoreConfig, ...] = (
             "titles do not say so. Its selectors are UNVERIFIED first guesses: run 'Fix a "
             "broken store' against the rendered page before trusting a run."
         ),
+    ),
+    StoreConfig(
+        id="gamesbaba",
+        name="GamesBaba",
+        base_url="https://www.gamesbaba.in",
+        kind=AdapterKind.BROWSER,
+        currency="INR",
+        tier=1,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        search_urls=(
+            "https://www.gamesbaba.in/shop/Nintendo+Switch+2+Titles?cid=6295075",
+            "https://www.gamesbaba.in/shop/nintendo-switch-titles",
+        ),
+        note="DotShowroom storefront scoped to its Switch 2 and Switch 1 title category pages.",
+    ),
+    StoreConfig(
+        id="swamitechhub",
+        name="Swami Tech Hub",
+        base_url="https://swamitechhub.com",
+        kind=AdapterKind.BROWSER,
+        currency="INR",
+        tier=1,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        search_urls=("https://swamitechhub.com/games?platform=nintendo",),
+        note="Next.js storefront filtered to its Nintendo games catalogue (in-stock items sort first).",
+    ),
+    StoreConfig(
+        id="ulgworld",
+        name="Ultimate Game World",
+        base_url="https://ulgworld.in",
+        kind=AdapterKind.BROWSER,
+        currency="INR",
+        tier=1,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        search_urls=(
+            "https://ulgworld.in/categories/switch-games/products",
+            "https://ulgworld.in/categories/switch-2-games/products",
+        ),
+        note="Scoped to its dedicated Switch Games and Switch 2 Games category pages.",
+    ),
+    StoreConfig(
+        id="levelupgames",
+        name="Level Up Games",
+        base_url="https://www.levelupgames.in",
+        kind=AdapterKind.BROWSER,
+        currency="INR",
+        tier=1,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        search_urls=("https://www.levelupgames.in/categories/nintendo/3441070000000324003",),
+        note="Zoho Commerce storefront scoped to its Nintendo category (Switch & Switch 2, new & pre-owned).",
+    ),
+    StoreConfig(
+        id="playhq",
+        name="Play HQ",
+        base_url="https://playhq.games",
+        kind=AdapterKind.BROWSER,
+        currency="INR",
+        tier=1,
+        enabled=True,
+        platform_hint=Platform.SWITCH,
+        search_urls=("https://playhq.games/brands/nintendo",),
+        note="Next.js storefront scoped to its Nintendo brand page with Load more pagination.",
+    ),
+    StoreConfig(
+        id="gamestrade",
+        name="GamesTrade",
+        base_url="https://www.gamestrade.in",
+        kind=AdapterKind.BROWSER,
+        currency="INR",
+        tier=1,
+        enabled=True,
+        # Multi-platform /shop listing (PS5, Switch 1, Switch 2); keep platform_hint
+        # unset so PS5/Xbox titles are dropped by the classifier.
+        platform_hint=None,
+        search_urls=("https://www.gamestrade.in/shop",),
+        note="Multi-console storefront paged via NEXT button; classifier filters Switch/Switch 2 games.",
     ),
 )

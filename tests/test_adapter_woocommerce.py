@@ -11,7 +11,16 @@ import pytest
 from switch_tracker.adapters.base import NullSink
 from switch_tracker.adapters.woocommerce import WooAdapter
 from switch_tracker.core.http import PoliteClient
-from switch_tracker.core.models import AdapterKind, Condition, Failed, Ok, Partial, Platform, StoreConfig
+from switch_tracker.core.models import (
+    AdapterKind,
+    Condition,
+    Failed,
+    Ok,
+    Partial,
+    Platform,
+    Region,
+    StoreConfig,
+)
 
 V1 = "/wp-json/wc/store/v1/products"
 LEGACY = "/wp-json/wc/store/products"
@@ -95,32 +104,41 @@ class TestPathDiscovery:
 
 
 class TestCategoryResolution:
-    async def test_hgworld_is_fetched_unscoped(self, adapter, server) -> None:
-        """Cloudflare 403s this host's ``category=`` by every available route.
-
-        Term id, slug, v1 path, legacy path, per_page 100 and 10, and
-        ``collection-data?category=`` all refuse. It is the PARAMETER and not
-        the word -- ``?note=category`` answers 200 -- and it is not rate
-        limiting, because a bare baseline repeated after the refusals still
-        answers 200 with x-wp-total=1596. ``category_id=`` answers 200 but
-        WordPress ignores unknown params and returns the whole catalogue.
-
-        So this store cannot be scoped, and re-adding ``collections`` here
-        silently returns it to zero listings. That regression is what this
-        test exists to catch; see scripts/check_stores.py --probe.
+    async def test_hgworld_uses_search_queries_without_category(self, adapter, server) -> None:
+        """Cloudflare 403s this host's ``category=`` by every available route,
+        while ``?search=switch`` answers 200 (~5 pages instead of 19 unscoped
+        pages that timed out). Re-adding ``collections`` here silently returns
+        zero listings; keeping ``platform_hint=None`` ensures search-matched
+        accessories/consoles are still filtered out by the classifier.
         """
         from switch_tracker.config.stores import STORES
 
         base, recorder = server
         store = replace(next(s for s in STORES if s.id == "hgworld"), base_url=base)
         assert store.collections == ()
-        # Unscoped, the classifier is the ONLY sieve -- so a hint here would
-        # relabel this general retailer's accessories as Switch games.
+        assert store.search_queries == ("switch",)
         assert store.platform_hint is None
         recorder.plan(V1, page(product(1, "Zelda Nintendo Switch")))
         result = await adapter.fetch(store, NullSink())
         assert isinstance(result, Ok)
         assert not any("category=" in hit for hit in recorder.hits)
+        assert any("search=switch" in hit for hit in recorder.hits)
+
+    async def test_search_queries_deduplicates_products_across_terms(self, adapter, server) -> None:
+        base, recorder = server
+        recorder.plan(
+            V1,
+            page(product(1, "Zelda Nintendo Switch"), total=1),
+            page(product(1, "Zelda Nintendo Switch"), product(2, "Mario Kart World Switch 2"), total=2),
+        )
+        result = await adapter.fetch(
+            store_at(base, search_queries=("switch", "switch 2"), platform_hint=None),
+            NullSink(),
+        )
+        assert isinstance(result, Ok)
+        assert {item.sku for item in result.listings} == {"1", "2"}
+        assert any("search=switch" in hit for hit in recorder.hits)
+        assert any("search=switch%202" in hit for hit in recorder.hits)
 
     async def test_resolves_a_slug_to_its_numeric_term_id(self, adapter, server) -> None:
         """Filtering by raw slug silently returns zero on some installs.
@@ -289,3 +307,18 @@ class TestFailures:
         recorder.plan(V1, page(product(1, "Canon EOS R5 Camera")))
         result = await adapter.fetch(store_at(base, platform_hint=None), NullSink())
         assert isinstance(result, Failed)
+
+    async def test_uses_store_default_region_while_title_tags_override(self, adapter, server) -> None:
+        base, recorder = server
+        recorder.plan(
+            V1,
+            page(
+                product(1, "Mario Kart World - Switch"),
+                product(2, "River City Girls (EU) - Switch"),
+            ),
+        )
+        result = await adapter.fetch(store_at(base, default_region=Region.US), NullSink())
+        assert isinstance(result, Ok)
+        by_sku = {item.sku: item.region for item in result.listings}
+        assert by_sku["1"] is Region.US
+        assert by_sku["2"] is Region.EU

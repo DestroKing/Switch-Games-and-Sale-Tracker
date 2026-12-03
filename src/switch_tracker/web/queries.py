@@ -164,9 +164,11 @@ _NTH_LATEST_ID = """(
 #: partial or failed run can miss a listing that is still for sale.
 #:
 #: CONTRACT: like _LATEST_ID, expects aliases ``l`` and ``latest``.
-_IN_STOCK = """(latest.in_stock = 1 AND latest.run_id >= COALESCE((
+_STILL_LISTED = """(latest.run_id >= COALESCE((
     SELECT MAX(rs.run_id) FROM run_store rs WHERE rs.store_id = l.store_id AND rs.status = 'ok'
 ), 0))"""
+
+_IN_STOCK = f"(latest.in_stock = 1 AND {_STILL_LISTED})"
 
 _LATEST_ID = _NTH_LATEST_ID.format(n=0)
 _PREVIOUS_ID = _NTH_LATEST_ID.format(n=1)
@@ -224,10 +226,12 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     where, params = _filters(query)
     if query.sort == "change":
         # Sorting by movement is most useful as a view of actual movers.
-        # Apply this before COUNT and LIMIT so pagination stays consistent.
+        # Apply this before COUNT and LIMIT so pagination stays consistent,
+        # and exclude delisted rows so this view agrees with movers().
         where.append("previous.inr_price IS NOT NULL")
         where.append("previous.inr_price != 0")
         where.append("latest.inr_price != previous.inr_price")
+        where.append(_STILL_LISTED)
         where.append(f"ABS({_CHANGE_PCT}) > ?")
         params.append(MIN_CHANGE_PCT)
 
@@ -264,6 +268,7 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             f"    WHEN previous.inr_price IS NOT NULL "
             f"         AND previous.inr_price != 0 "
             f"         AND latest.inr_price IS NOT NULL "
+            f"         AND {_STILL_LISTED} "
             f"         AND ABS({_CHANGE_PCT}) > {MIN_CHANGE_PCT} "
             f"    THEN {_CHANGE_PCT} "
             f"    ELSE NULL "
@@ -490,15 +495,26 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             # makes the <> comparison NULL and drops the row, also as before.
             f"""
             SELECT l.id, l.raw_title, l.url, l.region, s.name AS store,
-                   cur.native_currency AS currency,
-                   cur.inr_price AS now_price, prev.inr_price AS prev_price,
-                   cur.in_stock, cur.captured_at
+                   latest.native_currency AS currency,
+                   latest.inr_price AS now_price, prev.inr_price AS prev_price,
+                   latest.in_stock, latest.captured_at,
+                   latest.run_id AS cur_run_id,
+                   (
+                       SELECT MAX(rs.run_id) FROM run_store rs
+                       WHERE rs.store_id = l.store_id
+                   ) AS last_store_run_id,
+                   (
+                       SELECT rs.status FROM run_store rs
+                       WHERE rs.store_id = l.store_id
+                       ORDER BY rs.run_id DESC LIMIT 1
+                   ) AS store_status
             FROM listing l
             JOIN store s ON s.id = l.store_id
-            JOIN price_point cur ON cur.id = {_LATEST_ID}
+            JOIN price_point latest ON latest.id = {_LATEST_ID}
             JOIN price_point prev ON prev.id = {_PREVIOUS_ID}
-            WHERE cur.inr_price <> prev.inr_price
+            WHERE latest.inr_price <> prev.inr_price
             AND prev.inr_price > 0
+            AND {_STILL_LISTED}
             """
         )
     )
@@ -516,11 +532,20 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     for row in rows:
         pct = pct_of(row)
         key = f"{row['currency']}:{pct:.1f}"
+        cur_run_id = row.pop("cur_run_id")
+        last_store_run_id = row.pop("last_store_run_id")
+        store_status = row.get("store_status")
+        stale = bool(
+            last_store_run_id is not None
+            and cur_run_id < last_store_run_id
+            and store_status in ("failed", "partial")
+        )
         enriched.append(
             {
                 **row,
                 "pct": pct,
                 "in_stock": bool(row["in_stock"]),
+                "stale": stale,
                 # A rupee price cannot move because of the rupee.
                 "fx_suspect": clusters[key] >= FX_CLUSTER_THRESHOLD and row["currency"] != "INR",
             }

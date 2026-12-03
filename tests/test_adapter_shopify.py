@@ -10,7 +10,7 @@ import pytest
 from switch_tracker.adapters.base import NullSink
 from switch_tracker.adapters.shopify import ShopifyAdapter
 from switch_tracker.core.http import PoliteClient
-from switch_tracker.core.models import AdapterKind, Condition, Failed, Ok, Platform, StoreConfig
+from switch_tracker.core.models import AdapterKind, Condition, Failed, Ok, Platform, Region, StoreConfig
 
 
 def product(
@@ -148,6 +148,21 @@ class TestClassificationContext:
         base, recorder = server
         recorder.plan("/products.json", page(product(1, "Zelda", price="")))
         assert isinstance(await adapter.fetch(store_at(base), NullSink()), Failed)
+
+    async def test_uses_store_default_region_while_title_tags_override(self, adapter, server) -> None:
+        base, recorder = server
+        recorder.plan(
+            "/products.json",
+            page(
+                product(1, "Ni no Kuni - Nintendo Switch"),
+                product(2, "SOMA [EU Import] - Nintendo Switch"),
+            ),
+        )
+        result = await adapter.fetch(store_at(base, default_region=Region.US), NullSink())
+        assert isinstance(result, Ok)
+        by_sku = {item.sku: item.region for item in result.listings}
+        assert by_sku["1"] is Region.US
+        assert by_sku["2"] is Region.EU
 
 
 class TestPagination:

@@ -167,7 +167,7 @@ PROFILES: dict[str, StoreProfile] = {
         title=("h2 a span", "h2 span", "[data-cy='title-recipe'] span"),
         price=("span.a-price span.a-offscreen", "span.a-price-whole", ".a-color-price"),
         link=("h2 a", "a.a-link-normal.s-no-outline", "a[href*='/dp/']"),
-        out_of_stock=(":has-text('Currently unavailable')", ".a-color-price:has-text('unavailable')"),
+        out_of_stock=(":has-text('Currently unavailable')",),
         platform_hint=Platform.SWITCH,
         ready="div.s-main-slot",
         dismiss=("input[data-action-type='DISMISS']", "button:has-text('Continue shopping')"),
@@ -474,6 +474,81 @@ PROFILES: dict[str, StoreProfile] = {
         # Every CeX URL is /product-detail?id=NNNN, so the path tail is the
         # same string for the whole catalogue and dedupe collapsed all of it.
         sku_url_params=("id",),
+    ),
+    "gamesbaba": StoreProfile(
+        # Confirmed live on DotShowroom category pages: each product card is an
+        # <a href="/product/..."> wrapping a tw-line-clamp-2 title and a
+        # .pricingSection p rupee price.
+        card=("a[href^='/product/']",),
+        title=("p.tw-line-clamp-2", "p"),
+        price=(".pricingSection p", ".pricingSection"),
+        link=("a[href^='/product/']",),
+        out_of_stock=(":has-text('Out of Stock')", ":has-text('Sold Out')"),
+        platform_hint=Platform.SWITCH,
+        ready="a[href^='/product/']",
+    ),
+    "swamitechhub": StoreProfile(
+        # Confirmed live on /games?platform=nintendo: each card is an
+        # <a id="product-..."> with h3 title, span.text-base.font-black current
+        # price (distinct from span.line-through MRP), and NEW/PRE-OWNED badges.
+        card=("a[id^='product-']", "a[href^='/product/']"),
+        title=("h3",),
+        price=("span.text-base.font-black",),
+        link=("a[id^='product-']", "a[href^='/product/']"),
+        out_of_stock=(":has-text('Out of Stock')", ":has-text('Sold Out')"),
+        platform_hint=Platform.SWITCH,
+        ready="a[id^='product-']",
+        condition_from_context=True,
+        # Numeric buttons stop at 3 behind an ellipsis ("1 2 3 ... 12"); target
+        # the right-chevron Next button directly so all 12 pages are walked.
+        next_page=("button:has(svg path[d^='M9 5'])",),
+    ),
+    "ulgworld": StoreProfile(
+        # Confirmed live on /categories/switch-games/products & switch-2-games/products.
+        card=("div.product-card",),
+        title=(".product-card-middle a", "a.product-name", "a[href*='/products/']:not(.product-image)"),
+        price=(".product-card-bottom .product-price", ".product-price"),
+        link=("a.product-image", "a[href*='/products/']"),
+        out_of_stock=(":has-text('Out of Stock')",),
+        platform_hint=Platform.SWITCH,
+        ready="div.product-card",
+    ),
+    "levelupgames": StoreProfile(
+        # Confirmed live on Zoho Commerce Nintendo category page.
+        card=("article.theme-product-box-content",),
+        title=(".theme-product-name h2 a", ".theme-product-name a"),
+        price=("span.theme-product-total-price-label", "[data-zs-selling-price]"),
+        link=(".theme-product-name a", "a[href^='/products/']"),
+        out_of_stock=(":has-text('Out of stock')", ":has-text('Out of Stock')", "[data-zs-stock='0']"),
+        platform_hint=Platform.SWITCH,
+        ready="article.theme-product-box-content",
+    ),
+    "playhq": StoreProfile(
+        # Confirmed live on /brands/nintendo (~22 items across 2 Load-more clicks,
+        # well below ProductivityTracker's append-pagination dilution threshold).
+        card=("a.ez-product-card",),
+        title=("h3", "h2", "p.font-medium", "p"),
+        price=("p.font-semibold", "strong"),
+        link=("a.ez-product-card",),
+        out_of_stock=(":has-text('Out of Stock')", ":has-text('Sold Out')"),
+        platform_hint=Platform.SWITCH,
+        ready="a.ez-product-card",
+        next_page=("button:has-text('Load more')",),
+    ),
+    "gamestrade": StoreProfile(
+        # Confirmed live on /shop; uses official data-testid='product-card' and
+        # NEXT button pagination. platform_hint stays None because /shop mixes
+        # PS5 and Switch titles, and max_pages=4 bounds the walk across the
+        # PS5-heavy catalogue so trailing non-Switch pages don't waste budget.
+        card=("a[data-testid='product-card']",),
+        title=("h3", "h2", "p"),
+        price=("span.text-gold", "span.font-black"),
+        link=("a[data-testid='product-card']",),
+        out_of_stock=(":has-text('Out of Stock')", ":has-text('Sold Out')"),
+        platform_hint=None,
+        ready="a[data-testid='product-card']",
+        next_page=("button:has-text('NEXT')",),
+        max_pages=4,
     ),
 }
 

@@ -71,6 +71,11 @@ class TestParsePrice:
     def test_rejects_a_non_finite_number(self) -> None:
         assert parse_price(float("inf")) is None
 
+    def test_takes_first_price_when_sale_and_original_share_one_element(self) -> None:
+        """Seen live on ulgworld: '.product-price' holds '₹6,799.00 ₹6,999.00'.
+        Stripping whitespace glued both figures into 6799.006999."""
+        assert parse_price("₹6,799.00 ₹6,999.00") == 6799.0
+
 
 class TestFirstRupeePrice:
     @pytest.mark.parametrize(
@@ -296,6 +301,14 @@ class TestRealFeedTitles:
                 "Dragon Ball Z Kakarot Nintendo Switch Steelbook Brand New Fast Ship No Game",
                 ProductKind.ACCESSORY,
             ),
+            # amazon_in, live: HDMI KVM switch is not a Nintendo Switch game.
+            (
+                "SwitchDeck 4K HDMI KVM Switch by Sewell, Switch Easily Between Two PCs",
+                ProductKind.ACCESSORY,
+            ),
+            # playasia, live: screen protector & thumbstick grip.
+            ("Protective Filter for Nintendo Switch (Japan)", ProductKind.ACCESSORY),
+            ("FPS Stick for Nintendo Switch Pro-Con (Ink Violet/Ink Yellow)", ProductKind.ACCESSORY),
         ],
     )
     def test_dropped_as_not_games(self, title: str, kind: ProductKind) -> None:

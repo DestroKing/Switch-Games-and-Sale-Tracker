@@ -11,7 +11,7 @@ import pytest
 from switch_tracker import paths
 from switch_tracker.config import overrides
 from switch_tracker.config.stores import STORES
-from switch_tracker.core.models import AdapterKind, Platform
+from switch_tracker.core.models import AdapterKind, Platform, Region
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
 
 class TestShippedList:
     def test_carries_every_store(self) -> None:
-        assert len(STORES) == 26
+        assert len(STORES) == 36
 
     def test_ids_are_unique(self) -> None:
         """store.id is a primary key; a duplicate would silently merge two shops."""
@@ -226,6 +226,79 @@ class TestGreekSaturn:
         assert store.search_urls == ()
 
 
+class TestGroup2ApiStores:
+    """Four verified API stores added together: two domestic Shopify (INR) and
+    two Canadian import stores (CAD, ships_from_abroad, default_region=US)."""
+
+    @pytest.mark.parametrize("store_id", ["sameo", "sahnienterprises", "pnpgamesonline", "videogamesplus"])
+    def test_every_store_is_enabled_and_scoped(self, store_id: str) -> None:
+        store = next((s for s in STORES if s.id == store_id), None)
+        assert store is not None
+        assert store.enabled is True
+        assert store.tier == 2
+        assert store.platform_hint is Platform.SWITCH
+        assert store.collections
+        assert store.search_urls == ()
+
+    def test_domestic_shopify_stores(self) -> None:
+        sameo = next(s for s in STORES if s.id == "sameo")
+        assert sameo.kind is AdapterKind.SHOPIFY
+        assert sameo.currency == "INR"
+        assert sameo.ships_from_abroad is False
+        assert sameo.default_region is Region.IN
+        assert sameo.collections == ("nintendo-switch",)
+
+        sahni = next(s for s in STORES if s.id == "sahnienterprises")
+        assert sahni.kind is AdapterKind.SHOPIFY
+        assert sahni.currency == "INR"
+        assert sahni.ships_from_abroad is False
+        assert sahni.default_region is Region.IN
+        assert sahni.collections == ("nintendo-switch-1-games", "nintendo-switch-2-games")
+
+    def test_canadian_import_stores(self) -> None:
+        pnp = next(s for s in STORES if s.id == "pnpgamesonline")
+        assert pnp.kind is AdapterKind.WOOCOMMERCE
+        assert pnp.currency == "CAD"
+        assert pnp.ships_from_abroad is True
+        assert pnp.default_region is Region.US
+        assert pnp.collections == ("switch", "switch-2")
+
+        vgp = next(s for s in STORES if s.id == "videogamesplus")
+        assert vgp.kind is AdapterKind.SHOPIFY
+        assert vgp.currency == "CAD"
+        assert vgp.ships_from_abroad is True
+        assert vgp.default_region is Region.US
+        assert vgp.collections == ("all-nintendo-switch", "all-nintendo-switch-2")
+
+
+class TestGroup3BrowserStores:
+    """Six live-verified Indian browser stores added in two batches."""
+
+    @pytest.mark.parametrize(
+        "store_id",
+        ["gamesbaba", "swamitechhub", "ulgworld", "levelupgames", "playhq", "gamestrade"],
+    )
+    def test_every_browser_store_is_enabled_inr_and_has_profile(self, store_id: str) -> None:
+        from switch_tracker.adapters.browser.profiles import PROFILES
+
+        store = next((s for s in STORES if s.id == store_id), None)
+        assert store is not None
+        assert store.kind is AdapterKind.BROWSER
+        assert store.enabled is True
+        assert store.currency == "INR"
+        assert store.tier == 1
+        assert store.ships_from_abroad is False
+        assert store.search_urls
+        assert store_id in PROFILES
+
+    def test_gamestrade_leaves_platform_hint_unset_for_multi_console_shop(self) -> None:
+        from switch_tracker.adapters.browser.profiles import PROFILES
+
+        store = next(s for s in STORES if s.id == "gamestrade")
+        assert store.platform_hint is None
+        assert PROFILES["gamestrade"].platform_hint is None
+
+
 class TestOverrides:
     def test_the_overrides_file_lives_in_the_data_dir_not_the_working_directory(self, data_dir: Path) -> None:
         """The bug this design removes.
@@ -271,7 +344,7 @@ class TestOverrides:
         """
         paths.overrides_path().write_text("{not json at all")
         assert overrides.read() == {}
-        assert len(overrides.active_stores()) == 26
+        assert len(overrides.active_stores()) == 36
 
     def test_reset_clears_every_correction(self, data_dir: Path) -> None:
         overrides.set_override("nistore", enabled=False)
@@ -287,4 +360,4 @@ class TestOverrides:
     def test_ignores_a_correction_for_an_unknown_store(self, data_dir: Path) -> None:
         """A stale entry from a renamed store must not invent a phantom store."""
         paths.overrides_path().write_text(json.dumps({"ghost_store": {"enabled": False}}))
-        assert len(overrides.active_stores()) == 26
+        assert len(overrides.active_stores()) == 36

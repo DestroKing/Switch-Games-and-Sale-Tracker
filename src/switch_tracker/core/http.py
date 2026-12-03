@@ -49,7 +49,7 @@ class PoliteClient:
         self,
         *,
         min_gap_s: float = 1.2,
-        timeout_s: float = 20.0,
+        timeout_s: float = 35.0,
         max_attempts: int = 3,
         backoff_base_s: float = 1.5,
     ) -> None:

@@ -35,7 +35,7 @@ class TestPoliteness:
         """The tests run with a small gap; production must keep the real one."""
         production = PoliteClient()
         assert production.min_gap_s == 1.2
-        assert production.timeout_s == 20.0
+        assert production.timeout_s == 35.0
         assert production.max_attempts == 3
         assert production.backoff_base_s == 1.5
 
