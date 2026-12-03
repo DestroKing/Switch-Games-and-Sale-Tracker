@@ -309,6 +309,11 @@ class TestRealFeedTitles:
             # playasia, live: screen protector & thumbstick grip.
             ("Protective Filter for Nintendo Switch (Japan)", ProductKind.ACCESSORY),
             ("FPS Stick for Nintendo Switch Pro-Con (Ink Violet/Ink Yellow)", ProductKind.ACCESSORY),
+            # import accessories leaking onto the top of BEST PRICE ↑.
+            ("Go-Tcha Classic Wristband Replacement", ProductKind.ACCESSORY),
+            ("Play Up Button Set for Nintendo Switch", ProductKind.ACCESSORY),
+            ("Cyber Gadget Silicon Cover for Monster Ball Plus", ProductKind.ACCESSORY),
+            ("Silicone Cover for Nintendo Switch", ProductKind.ACCESSORY),
         ],
     )
     def test_dropped_as_not_games(self, title: str, kind: ProductKind) -> None:

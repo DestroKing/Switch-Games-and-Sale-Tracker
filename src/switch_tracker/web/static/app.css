@@ -305,13 +305,17 @@ input[type="checkbox"] {
   flex: 1 1 auto; min-width: 140px;
   padding: var(--s3) var(--s4);
   display: flex; align-items: baseline; gap: var(--s2);
+  color: inherit; text-decoration: none;
+  transition: background var(--dur) var(--ease);
 }
+.stat:hover { background: var(--surface-hover); text-decoration: none; }
+.stat:focus-visible { outline-offset: -2px; }
 .stat + .stat { border-left: 1px solid var(--line); }
-.stat dt {
+.stat-lbl {
   font-size: var(--t-label); text-transform: uppercase; letter-spacing: 0.07em;
   color: var(--ink-3); margin: 0;
 }
-.stat dd {
+.stat-val {
   margin: 0;
   font: 600 var(--t-lg)/1.1 var(--mono);
   font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
@@ -352,12 +356,20 @@ input[type="checkbox"] {
    status-card dashboard that scans badly because every item shouts equally.
    A list answers the real question ("which broke?") faster: the glyphs form a
    column to run down, and failures sort to the top. */
+.collector-box {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--r-md); overflow: hidden;
+}
 .strip {
   display: grid; gap: 0 var(--s5);
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r-md); padding: var(--s2) var(--s3);
+  padding: var(--s2) var(--s3);
 }
+.collector-box .showall {
+  width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0;
+  background: var(--surface-raised); color: var(--ink-2); font-size: var(--t-sm);
+}
+.collector-box .showall:hover { color: var(--ink); }
 .tile {
   display: grid; grid-template-columns: 1.1em 1fr auto; gap: 0 var(--s2);
   align-items: baseline; padding: 5px 0; min-width: 0;
@@ -640,6 +652,7 @@ tr.is-deal td:first-child { box-shadow: inset 3px 0 0 var(--drop); }
 .tag.sw2 { background: var(--info-bg); color: var(--info); }
 .tag.used { background: var(--warn-bg); color: var(--warn); }
 .tag.fx { background: var(--warn-bg); color: var(--warn); }
+.tag.import { background: var(--warn-bg); color: var(--warn); margin-left: var(--s1); cursor: help; }
 .tag.oos { background: var(--bad-bg); color: var(--bad); }
 
 /* ================================================================ notices */
@@ -724,14 +737,20 @@ td.price .lowest { color: var(--ink-3); }
 .tag.low { background: var(--ok-bg); color: var(--ok); }
 
 /* The per-watch Any / New only toggle: the toolbar's segmented control, compact. */
-.seg.mini button { padding: 2px var(--s2); font-size: var(--t-sm); }
+.seg.mini button { padding: 3px var(--s2); font-size: var(--t-label); min-height: 24px; }
 .watch-note .linkish { margin-left: var(--s1); text-decoration: underline; }
+.watch-toolbar { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
 
 /* A watched game's name opens its offers: still read as the name, so the
    underline is the only thing that says it can be clicked. */
-#watch .show-game { color: var(--ink); font: inherit; text-align: left; text-decoration-color: var(--line-control); }
+#watch .show-game { color: var(--ink); font: inherit; text-align: left; white-space: normal; text-decoration-color: var(--line-control); }
 #watch .show-game:hover { text-decoration-color: currentColor; }
-#watch input.target { width: 8.5em; text-align: right; font-family: var(--mono); padding: var(--s1) var(--s2); }
+#watch td, #watch th.plain { padding: var(--s2); }
+#watch .title-cell { min-width: 180px; }
+#watch .watch-where { max-width: 220px; }
+#watch .watch-where .meta { display: inline-flex; flex-wrap: wrap; gap: var(--s1); margin-left: var(--s1); }
+#watch input.target { width: 6.5em; text-align: right; font-family: var(--mono); padding: 3px var(--s2); }
+#watch .unwatch { padding: var(--s1) var(--s2); font-size: var(--t-sm); }
 #watch .tablewrap { max-height: none; }
 button.watch[aria-pressed="true"] { color: var(--warn); }
 .empty.compact { padding: var(--s4); }
@@ -774,6 +793,32 @@ button.watch[aria-pressed="true"] { color: var(--warn); }
      the narrow-screen equivalent of the distance it gets on desktop. */
   .actionbar .spacer { flex-basis: 100%; height: 0; }
   .actionbar .divider { display: none; }
+}
+@media (max-width: 720px) {
+  /* Stack Watchlist rows into compact cards so Title + Best Price + Store are
+     immediately readable at 390px without horizontal scrolling. */
+  #watch .tablewrap { overflow-x: visible; }
+  #watch thead {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  #watch table, #watch tbody { display: block; width: 100%; }
+  #watch tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s2); padding: var(--s3);
+    border-bottom: 1px solid var(--line);
+  }
+  #watch tbody tr:last-child { border-bottom: 0; }
+  #watch tbody td { display: block; border-bottom: 0; padding: 0; min-width: 0; }
+  #watch .watch-title { grid-column: 1; grid-row: 1; min-width: 0; }
+  #watch .watch-price { grid-column: 2; grid-row: 1; text-align: right; white-space: nowrap; }
+  #watch .watch-where { grid-column: 1 / -1; grid-row: 2; max-width: none; font-size: var(--t-sm); }
+  #watch .watch-cond { grid-column: 1; grid-row: 3; }
+  #watch .watch-shops { grid-column: 2; grid-row: 3; justify-self: end; }
+  #watch .watch-target { grid-column: 1; grid-row: 4; text-align: left; }
+  #watch .watch-remove { grid-column: 2; grid-row: 4; justify-self: end; align-self: center; }
+  #watch tr.is-deal { box-shadow: inset 3px 0 0 var(--drop); }
+  #watch tr.is-deal td:first-child { box-shadow: none; }
 }
 @media (max-width: 560px) {
   .strip { grid-template-columns: 1fr; }

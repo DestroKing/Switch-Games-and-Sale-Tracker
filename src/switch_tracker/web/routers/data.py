@@ -41,12 +41,17 @@ def facets(
     region: str = "",
     store: str = "",
     condition: str = "",
+    shops: str = "",
+    india_only: bool = False,
     in_stock: bool = False,
     game: str = "",
 ) -> dict[str, list[dict[str, object]]]:
     """Filter options, counted under the same filters /listings takes."""
     return queries.facets(
-        conn, _query(q, platform, region, store, condition, in_stock, game, "price", "asc", 100, 0)
+        conn,
+        _query(
+            q, platform, region, store, condition, shops, india_only, in_stock, game, "price", "asc", 100, 0
+        ),
     )
 
 
@@ -71,6 +76,8 @@ def _query(
     region: str,
     store: str,
     condition: str,
+    shops: str,
+    india_only: bool,
     in_stock: bool,
     game: str,
     sort: str,
@@ -84,6 +91,7 @@ def _query(
         regions=selection.parse_ids(region),
         stores=selection.parse_ids(store),
         condition=condition,
+        domestic_only=india_only or shops.strip().upper() == "INDIA",
         in_stock_only=in_stock,
         game=game,
         sort=sort,
@@ -101,6 +109,8 @@ def games(
     region: str = "",
     store: str = "",
     condition: str = "",
+    shops: str = "",
+    india_only: bool = False,
     in_stock: bool = False,
     game: str = "",
     sort: str = "price",
@@ -110,7 +120,10 @@ def games(
 ) -> dict[str, object]:
     """One row per matched game. Takes exactly the filters /listings does."""
     return queries.games(
-        conn, _query(q, platform, region, store, condition, in_stock, game, sort, dir, limit, offset)
+        conn,
+        _query(
+            q, platform, region, store, condition, shops, india_only, in_stock, game, sort, dir, limit, offset
+        ),
     )
 
 
@@ -126,6 +139,8 @@ def listings(
     region: str = "",
     store: str = "",
     condition: str = "",
+    shops: str = "",
+    india_only: bool = False,
     in_stock: bool = False,
     #: A game key from /api/games: just that game's offers.
     game: str = "",
@@ -135,5 +150,8 @@ def listings(
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, object]:
     return queries.listings(
-        conn, _query(q, platform, region, store, condition, in_stock, game, sort, dir, limit, offset)
+        conn,
+        _query(
+            q, platform, region, store, condition, shops, india_only, in_stock, game, sort, dir, limit, offset
+        ),
     )

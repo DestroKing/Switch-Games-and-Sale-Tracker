@@ -746,3 +746,9 @@ class TestListingFilterEncoding:
         """Their controls are three-way segments where option one means "all"."""
         q = self._captured(client, monkeypatch, platform="SWITCH2", condition="NEW")
         assert (q.platform, q.condition) == ("SWITCH2", "NEW")
+
+    def test_shops_india_and_india_only_set_domestic_only(self, client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        assert self._captured(client, monkeypatch).domestic_only is False
+        assert self._captured(client, monkeypatch, shops="ALL").domestic_only is False
+        assert self._captured(client, monkeypatch, shops="INDIA").domestic_only is True
+        assert self._captured(client, monkeypatch, india_only="true").domestic_only is True

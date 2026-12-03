@@ -377,6 +377,43 @@ class TestWatchStatus:
         [status] = queries.watch_status(shelf, [{"game": "gone", "platform": "SWITCH", "target": 1}])
         assert (status["best"], status["hit"]) == (None, False)
 
+    def test_sorts_by_actionability_hit_then_lowest_ever_then_in_stock_then_alpha(self, conn) -> None:
+        """Order: (1) target hit, (2) LOWEST EVER, (3) in-stock, (4) alphabetical."""
+        # A: out-of-stock (even though title starts with A)
+        add_listing(conn, 1, "nistore", "Alpha OOS")
+        add_price(conn, 1, 1, 3000, at="2026-01-01T00:00:00Z", in_stock=0)
+        # B: in-stock, not lowest ever, not a hit
+        add_listing(conn, 2, "nistore", "Beta InStock")
+        add_price(conn, 2, 1, 2500, at="2026-01-01T00:00:00Z")
+        add_price(conn, 2, 2, 3500, at="2026-01-02T00:00:00Z")
+        # C: in-stock, at lowest ever (2 runs), not a hit
+        add_listing(conn, 3, "nistore", "Gamma Lowest")
+        add_price(conn, 3, 1, 4000, at="2026-01-01T00:00:00Z")
+        add_price(conn, 3, 2, 3000, at="2026-01-02T00:00:00Z")
+        # Z: target hit (even though title starts with Z)
+        add_listing(conn, 4, "nistore", "Zeta Hit")
+        add_price(conn, 4, 1, 2000, at="2026-01-01T00:00:00Z")
+        # D: in-stock, not lowest ever (alphabetically after Beta)
+        add_listing(conn, 5, "nistore", "Delta InStock")
+        add_price(conn, 5, 1, 3000, at="2026-01-01T00:00:00Z")
+        matcher.rematch(conn)
+
+        items = [
+            {"game": "alpha oos", "platform": "SWITCH", "target": 5000},
+            {"game": "delta instock", "platform": "SWITCH", "target": 1000},
+            {"game": "beta instock", "platform": "SWITCH", "target": 1000},
+            {"game": "gamma lowest", "platform": "SWITCH", "target": 1000},
+            {"game": "zeta hit", "platform": "SWITCH", "target": 2500},
+        ]
+        ordered = [r["game"] for r in queries.watch_status(conn, items)]
+        assert ordered == [
+            "zeta hit",  # 1. target hit
+            "gamma lowest",  # 2. LOWEST EVER
+            "beta instock",  # 3. in-stock (alphabetical)
+            "delta instock",  # 3. in-stock (alphabetical)
+            "alpha oos",  # 4. out-of-stock
+        ]
+
 
 class TestSummary:
     def test_counts_what_has_been_collected(self, conn) -> None:
@@ -413,6 +450,41 @@ class TestHealth:
         result = queries.health(conn)
         assert result["run"] is None
         assert result["stores"] == []
+
+    def test_reports_latest_run_per_enabled_store_and_last_ok_at(self, conn) -> None:
+        """A 2-store specific run must not hide the rest of the enabled fleet,
+        and a failing store must report when it last succeeded."""
+        conn.execute("INSERT INTO store VALUES ('disabled_shop','Disabled','https://d','SHOPIFY','INR',2,0)")
+        conn.execute(
+            "INSERT INTO run (id, started_at, finished_at) VALUES "
+            "(1, '2026-08-01T00:00:00Z', '2026-08-01T00:10:00Z'),"
+            "(2, '2026-08-02T00:00:00Z', '2026-08-02T00:05:00Z')"
+        )
+        conn.execute("INSERT INTO run_store VALUES (1,'nistore','ok',101,900,NULL)")
+        conn.execute("INSERT INTO run_store VALUES (1,'amazon','ok',50,800,NULL)")
+        conn.execute("INSERT INTO run_store VALUES (1,'disabled_shop','ok',12,100,NULL)")
+        # Run 2 only ran amazon, and it failed.
+        conn.execute("INSERT INTO run_store VALUES (2,'amazon','failed',0,120,'timeout')")
+
+        result = queries.health(conn)
+        assert result["run"]["id"] == 2
+        by_id = {s["store_id"]: s for s in result["stores"]}
+        assert set(by_id) == {"nistore", "amazon"}  # disabled_shop excluded; nistore kept from run 1
+        assert by_id["nistore"]["status"] == "ok"
+        assert by_id["nistore"]["run_id"] == 1
+        assert by_id["nistore"]["last_ok_at"] == "2026-08-01T00:10:00Z"
+        assert by_id["amazon"]["status"] == "failed"
+        assert by_id["amazon"]["run_id"] == 2
+        assert by_id["amazon"]["last_ok_at"] == "2026-08-01T00:10:00Z"
+
+    def test_last_ok_at_is_none_when_store_has_never_succeeded(self, conn) -> None:
+        conn.execute(
+            "INSERT INTO run (id, started_at, finished_at) "
+            "VALUES (1, '2026-08-01T00:00:00Z', '2026-08-01T00:05:00Z')"
+        )
+        conn.execute("INSERT INTO run_store VALUES (1,'amazon','failed',0,120,'blocked')")
+        [amazon] = queries.health(conn)["stores"]
+        assert amazon["last_ok_at"] is None
 
 
 class TestListings:
@@ -652,6 +724,34 @@ class TestFacets:
         # in_stock goes through the `latest` join.
         assert counts(in_stock_only=True, q="a") == ({"amazon": 0, "nistore": 1}, {"IN": 1, "JP": 0})
 
+    def test_domestic_only_excludes_abroad_stores_in_facets_and_flags_import_rows(self, conn) -> None:
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://p','BROWSER','USD',1,1)")
+        add_listing(conn, 1, "nistore", "Zelda")
+        add_listing(conn, 2, "playasia", "Zelda (Asia)", region="ASIA_EN")
+        add_price(conn, 1, 1, 4500, at="2026-08-01")
+        add_price(conn, 2, 1, 3500, at="2026-08-01")
+        add_price(conn, 2, 2, 3000, at="2026-08-02")
+        matcher.rematch(conn)
+
+        f = queries.facets(conn, queries.ListingQuery(domestic_only=True))
+        assert {s["id"]: s["n"] for s in f["stores"]} == {"nistore": 1, "playasia": 0}
+        assert {r["region"]: r["n"] for r in f["regions"]} == {"IN": 1, "ASIA_EN": 0}
+
+        all_listings = {
+            r["store"]: r["ships_from_abroad"] for r in queries.listings(conn, queries.ListingQuery())["rows"]
+        }
+        assert all_listings == {"NI Store": False, "Play-Asia": True}
+        india_listings = queries.listings(conn, queries.ListingQuery(domestic_only=True))["rows"]
+        assert [r["store"] for r in india_listings] == ["NI Store"]
+
+        [game_all] = queries.games(conn, queries.ListingQuery())["rows"]
+        assert (game_all["best_store"], game_all["ships_from_abroad"]) == ("Play-Asia", True)
+        [game_india] = queries.games(conn, queries.ListingQuery(domestic_only=True))["rows"]
+        assert (game_india["best_store"], game_india["ships_from_abroad"]) == ("NI Store", False)
+
+        [mover] = queries.movers(conn)
+        assert (mover["store"], mover["ships_from_abroad"]) == ("Play-Asia", True)
+
 
 class TestHistory:
     def test_returns_a_listings_price_series_oldest_first(self, conn) -> None:
@@ -819,7 +919,15 @@ class TestMatchesTheShippedQuery:
     def test_listings_matches_the_oracle(
         self, populated: sqlite3.Connection, query: queries.ListingQuery
     ) -> None:
-        assert queries.listings(populated, query) == _oracle_listings(populated, query)
+        actual = queries.listings(populated, query)
+        # listings() annotates each row with ships_from_abroad from store config;
+        # strip that non-SQL field before comparing against the frozen SQL oracle.
+        stripped = {
+            **actual,
+            "rows": [{k: v for k, v in row.items() if k != "ships_from_abroad"} for row in actual["rows"]],
+        }
+        assert all(isinstance(row["ships_from_abroad"], bool) for row in actual["rows"])
+        assert stripped == _oracle_listings(populated, query)
 
     def test_movers_matches_the_oracle(self, populated: sqlite3.Connection) -> None:
         expected = [dict(r) for r in populated.execute(_ORACLE_MOVERS)]
@@ -916,7 +1024,7 @@ class TestMultiValueFilters:
         hostile = ("amazon", "'); DROP TABLE listing; --")
         assert self._ids(queries.listings(spread, queries.ListingQuery(stores=hostile))) == {2, 4}
         assert spread.execute("SELECT COUNT(*) c FROM listing").fetchone()["c"] == 4
-        
+
     def test_skips_zero_previous_price(self, conn: sqlite3.Connection) -> None:
         add_listing(conn, 1, "nistore", "Zero Price Game")
         add_price(conn, 1, 1, 0, at="2026-08-01")
