@@ -113,7 +113,7 @@
     <div id="console" class="console is-hidden" aria-live="polite" role="log"></div>
   </section>
 
-  <dl class="stats" id="stats"></dl>
+  <nav class="stats" id="stats" aria-label="Dashboard summary"></nav>
 
   <!-- Above the collector on purpose: "has anything I want got cheap?" is the
        question most visits are for, and a hit is worth more than a health tile. -->
@@ -135,7 +135,9 @@
       <span class="sub" id="collectorSub"></span>
     </div>
     <p class="schedule-note" id="scheduleNote"></p>
-    <div class="strip" id="strip"></div>
+    <div class="collector-box" id="collectorBox">
+      <div class="strip" id="strip"></div>
+    </div>
   </section>
 
   <section class="section" aria-labelledby="moversHead">
@@ -183,6 +185,10 @@
         <button data-v="" aria-pressed="true">Any</button>
         <button data-v="NEW" aria-pressed="false">New</button>
         <button data-v="PRE_OWNED" aria-pressed="false">Pre-owned</button>
+      </div>
+      <div class="seg" id="shops" role="group" aria-label="Shops">
+        <button data-v="" aria-pressed="true">All</button>
+        <button data-v="INDIA" aria-pressed="false">India only</button>
       </div>
       <!-- Checkbox groups, not <select multiple>: ctrl-clicking to multi-select
            is unintuitive and poor on touch, and this matches the "Collect

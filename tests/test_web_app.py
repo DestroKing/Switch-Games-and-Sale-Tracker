@@ -746,3 +746,37 @@ class TestListingFilterEncoding:
         """Their controls are three-way segments where option one means "all"."""
         q = self._captured(client, monkeypatch, platform="SWITCH2", condition="NEW")
         assert (q.platform, q.condition) == ("SWITCH2", "NEW")
+
+    def test_shops_india_and_india_only_set_domestic_only(self, client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        assert self._captured(client, monkeypatch).domestic_only is False
+        assert self._captured(client, monkeypatch, shops="ALL").domestic_only is False
+        assert self._captured(client, monkeypatch, shops="INDIA").domestic_only is True
+        assert self._captured(client, monkeypatch, shops="india").domestic_only is True
+        assert self._captured(client, monkeypatch, india_only="true").domestic_only is True
+
+    def test_shops_filter_propagates_to_games_and_facets(self, client, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        from switch_tracker.web.routers import data
+
+        seen: dict[str, object] = {}
+
+        def spy_games(conn, query):  # type: ignore[no-untyped-def]
+            seen["games"] = query
+            return {"total": 0, "rows": [], "offset": 0, "limit": 100}
+
+        def spy_facets(conn, query):  # type: ignore[no-untyped-def]
+            seen["facets"] = query
+            return {"platforms": [], "conditions": [], "regions": [], "stores": []}
+
+        monkeypatch.setattr(data.queries, "games", spy_games)
+        monkeypatch.setattr(data.queries, "facets", spy_facets)
+
+        for params, expected in [
+            ({"shops": "INDIA"}, True),
+            ({"shops": "india"}, True),
+            ({"india_only": "true"}, True),
+            ({"shops": "ALL"}, False),
+        ]:
+            assert client.get("/api/games", params=params).status_code == 200
+            assert seen["games"].domestic_only is expected  # type: ignore[attr-defined]
+            assert client.get("/api/facets", params=params).status_code == 200
+            assert seen["facets"].domestic_only is expected  # type: ignore[attr-defined]

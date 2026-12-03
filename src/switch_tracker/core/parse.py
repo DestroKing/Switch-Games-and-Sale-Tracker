@@ -187,6 +187,12 @@ ACCESSORY = _patterns(
     # Nintendo Switch Pro-Con" (screen protector / thumbstick grip).
     r"\bprotective\s+filter\b",
     r"\bfps\s+stick\b",
+    # Import accessories leaking onto the top of BEST PRICE ↑:
+    # "Go-Tcha Classic Wristband Replacement", "Play Up Button Set for Nintendo
+    # Switch", "Cyber Gadget Silicon Cover for Monster Ball Plus".
+    r"\bwristbands?\b",
+    r"\bbutton\s+sets?\b",
+    r"\bsilicone?\s+covers?\b",
 )
 
 DIGITAL = _patterns(

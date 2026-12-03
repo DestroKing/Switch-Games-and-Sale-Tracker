@@ -109,11 +109,12 @@ def has_ever_collected(conn: sqlite3.Connection) -> bool:
 
 
 def health(conn: sqlite3.Connection) -> dict[str, Any]:
-    """Per-store status for the latest run.
+    """Latest status per enabled store across the fleet, plus last successful run.
 
-    A store silently returning zero rows is the failure that quietly rots a
-    tracker over time, so its absence is recorded and displayed exactly as
-    loudly as an exception would be.
+    Filtering strictly to the single latest ``run_id`` hid every other store
+    after a 2-store specific collection. Selecting the latest ``run_store`` row
+    per enabled store preserves fleet visibility, while ``last_ok_at`` tells
+    whether a failing store broke today or a month ago.
     """
     run = conn.execute("SELECT id, started_at, finished_at FROM run ORDER BY id DESC LIMIT 1").fetchone()
     if run is None:
@@ -121,10 +122,29 @@ def health(conn: sqlite3.Connection) -> dict[str, Any]:
 
     stores = _rows(
         conn.execute(
-            "SELECT rs.store_id, s.name, s.tier, rs.status, rs.listings_found, rs.duration_ms, "
-            "rs.detail FROM run_store rs JOIN store s ON s.id = rs.store_id "
-            "WHERE rs.run_id = ? ORDER BY s.tier, rs.listings_found DESC",
-            (run["id"],),
+            """
+            SELECT rs.store_id, s.name, s.tier, rs.status, rs.listings_found, rs.duration_ms,
+                   rs.detail, rs.run_id,
+                   (
+                       SELECT COALESCE(r_ok.finished_at, r_ok.started_at)
+                       FROM run_store rs_ok
+                       JOIN run r_ok ON r_ok.id = rs_ok.run_id
+                       WHERE rs_ok.store_id = s.id AND rs_ok.status = 'ok'
+                       ORDER BY rs_ok.run_id DESC
+                       LIMIT 1
+                   ) AS last_ok_at
+            FROM store s
+            JOIN run_store rs
+              ON rs.store_id = s.id
+             AND rs.run_id = (
+                 SELECT rs2.run_id FROM run_store rs2
+                 WHERE rs2.store_id = s.id
+                 ORDER BY rs2.run_id DESC
+                 LIMIT 1
+             )
+            WHERE s.enabled = 1
+            ORDER BY s.tier, rs.listings_found DESC
+            """
         )
     )
     return {"run": dict(run), "stores": stores}
@@ -222,6 +242,11 @@ def _abroad() -> list[str]:
     return [s.id for s in STORES if s.ships_from_abroad]
 
 
+def _abroad_set() -> frozenset[str]:
+    """Set form of _abroad() for O(1) row annotation."""
+    return frozenset(_abroad())
+
+
 def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     where, params = _filters(query)
     if query.sort == "change":
@@ -259,9 +284,10 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     else:
         order_by = f"{sort_column} {query.sort_direction()}, l.id ASC"
 
+    abroad = _abroad_set()
     rows = _rows(
         conn.execute(
-            f"SELECT l.id, l.raw_title, l.url, l.region, l.platform, l.condition, "
+            f"SELECT l.id, l.store_id, l.raw_title, l.url, l.region, l.platform, l.condition, "
             f"s.name AS store, latest.inr_price, latest.native_price, latest.native_currency, "
             f"{_IN_STOCK} AS in_stock, latest.captured_at, "
             f"CASE "
@@ -278,6 +304,9 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             [*params, query.safe_limit(), query.safe_offset()],
         )
     )
+    for row in rows:
+        store_id = row.pop("store_id")
+        row["ships_from_abroad"] = store_id in abroad
     return {"total": total, "rows": rows, "offset": query.safe_offset(), "limit": query.safe_limit()}
 
 
@@ -334,6 +363,7 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
                latest.inr_price AS best_price, {_IN_STOCK} AS best_in_stock,
                {_DISPLAY_TITLE} AS title, l.url AS best_url, l.region AS best_region,
                l.condition AS best_condition, s.name AS best_store,
+               l.store_id AS best_store_id,
                COUNT(*) AS offers, COUNT(DISTINCT l.store_id) AS stores
         FROM listing l
         JOIN store s ON s.id = l.store_id
@@ -381,8 +411,11 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             [*history_params, *params, query.safe_limit(), query.safe_offset()],
         )
     )
+    abroad_ids = _abroad_set()
     for row in rows:
         del row["best_rank"]
+        best_store_id = row.pop("best_store_id")
+        row["ships_from_abroad"] = best_store_id in abroad_ids
         row["best_in_stock"] = bool(row["best_in_stock"])
         # "At its lowest" only means something with history: on a game seen in
         # one collection, every price is trivially the lowest ever.
@@ -470,8 +503,16 @@ def watch_status(
             and best["best_price"] <= target
         )
         out.append({**item, "best": best, "hit": hit})
-    # Hits first: they are the reason the panel exists.
-    out.sort(key=lambda r: (not r["hit"], (r["best"] or {}).get("title") or r["game"]))
+    # Actionability first: target hits, then lowest-ever, then in-stock,
+    # then alphabetical title.
+    out.sort(
+        key=lambda r: (
+            not r["hit"],
+            not bool((r["best"] or {}).get("at_lowest")),
+            not bool((r["best"] or {}).get("best_in_stock")),
+            ((r["best"] or {}).get("title") or r["game"]).lower(),
+        )
+    )
     return out
 
 
@@ -494,7 +535,7 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             # inner join drops it, exactly as `rn = 2` did. A NULL inr_price
             # makes the <> comparison NULL and drops the row, also as before.
             f"""
-            SELECT l.id, l.raw_title, l.url, l.region, s.name AS store,
+            SELECT l.id, l.store_id, l.raw_title, l.url, l.region, s.name AS store,
                    latest.native_currency AS currency,
                    latest.inr_price AS now_price, prev.inr_price AS prev_price,
                    latest.in_stock, latest.captured_at,
@@ -528,10 +569,12 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     # Cluster by rounded percentage within a currency.
     clusters = Counter(f"{r['currency']}:{pct_of(r):.1f}" for r in rows)
 
+    abroad = _abroad_set()
     enriched = []
     for row in rows:
         pct = pct_of(row)
         key = f"{row['currency']}:{pct:.1f}"
+        store_id = row.pop("store_id")
         cur_run_id = row.pop("cur_run_id")
         last_store_run_id = row.pop("last_store_run_id")
         store_status = row.get("store_status")
@@ -543,6 +586,7 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         enriched.append(
             {
                 **row,
+                "ships_from_abroad": store_id in abroad,
                 "pct": pct,
                 "in_stock": bool(row["in_stock"]),
                 "stale": stale,

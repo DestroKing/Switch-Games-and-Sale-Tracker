@@ -34,6 +34,24 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
  *  schemes are still in the database, so the check lives here too. */
 const safeHref = (url) => (/^https?:\/\//i.test(String(url ?? "")) ? esc(url) : "#");
 
+const IMPORT_HINT = "Ships from abroad — shipping & ~30% customs extra";
+const importBadge = (abroad) =>
+  abroad ? `<span class="tag import" title="${IMPORT_HINT}">Import</span>` : "";
+
+function relTime(iso) {
+  if (!iso) return "never";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return String(iso);
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
 /** Every fetch goes through here so a backend fault is VISIBLE.
  *  An {error} body with HTTP 200 would be dereferenced as data, turning any
  *  failure into a JavaScript type error rendered as content. */
@@ -318,14 +336,99 @@ let moversExpanded = false;
 let moversData = [];
 let moversStore = "";
 
+/** How many store tiles to show before the fold; failing/partial stores always stay visible. */
+const COLLECTOR_PREVIEW = 8;
+let collectorExpanded = false;
+let collectorStores = [];
 
-/** One figure in the summary strip.
+
+/** One interactive figure in the summary strip.
  *  The qualifier goes inside the LABEL, not the value: the strip renders the
  *  number before the label, so a qualifier attached to the value reads as
  *  "60+ since last run PRICE DROPS". */
-function statTile(label, value, unit = "") {
-  return `<div class="stat"><dd>${esc(value)}</dd>` +
-         `<dt>${esc(label)}${unit ? ` <span class="unit">${esc(unit)}</span>` : ""}</dt></div>`;
+function statTile(label, value, targetId, ariaLabel, unit = "") {
+  return `<a class="stat" href="#${esc(targetId)}" data-jump="${esc(targetId)}" aria-label="${esc(ariaLabel)}">` +
+         `<span class="stat-val">${esc(value)}</span>` +
+         `<span class="stat-lbl">${esc(label)}${unit ? ` <span class="unit">${esc(unit)}</span>` : ""}</span></a>`;
+}
+
+$("stats").addEventListener("click", (e) => {
+  const link = e.target.closest("a.stat[data-jump]");
+  if (!link) return;
+  const target = $(link.dataset.jump);
+  if (!target) return;
+  e.preventDefault();
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+  target.focus({ preventScroll: true });
+});
+
+function paintCollector() {
+  const stores = collectorStores;
+  const okCount = stores.filter((s) => s.status === "ok").length;
+  const partialCount = stores.filter((s) => s.status === "partial").length;
+  const failedCount = stores.filter((s) => s.status === "failed").length;
+  const skippedCount = stores.filter((s) => s.status === "skipped").length;
+  const unhealthyCount = stores.length - okCount;
+
+  if (!stores.length) {
+    $("collectorSub").textContent = "";
+  } else if (unhealthyCount === 0) {
+    $("collectorSub").textContent = `${stores.length} stores · all healthy`;
+  } else {
+    const parts = [
+      okCount ? `${okCount} healthy` : "",
+      partialCount ? `${partialCount} partial` : "",
+      failedCount ? `${failedCount} failed` : "",
+      skippedCount ? `${skippedCount} skipped` : "",
+    ].filter(Boolean);
+    $("collectorSub").textContent = parts.join(" · ");
+  }
+
+  // Failing stores FIRST. A dashboard sorted by database order buries the one
+  // tile the user needs to act on somewhere in the middle of thirty-five.
+  const rank = { failed: 0, skipped: 1, partial: 2, ok: 3 };
+  const ordered = [...stores].sort(
+    (a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || b.listings_found - a.listings_found);
+
+  const previewCount = Math.max(COLLECTOR_PREVIEW, unhealthyCount);
+  const shown = collectorExpanded ? ordered : ordered.slice(0, previewCount);
+
+  // A healthy store is one line: glyph, name, count. Anything else earns a
+  // second line carrying the status word, last good run time, and reason.
+  $("strip").innerHTML = shown.map((s) => {
+    const healthy = s.status === "ok";
+    const lastGood = s.last_ok_at ? `last good: ${relTime(s.last_ok_at)}` : "never succeeded";
+    const whyText = [s.status, lastGood, s.detail || ""].filter(Boolean).join(" · ");
+    const why = healthy ? "" :
+      `<span class="why" title="${esc(whyText)}">${esc(whyText)}</span>`;
+    return `<div class="tile ${esc(s.status)}">
+      <span class="status ${esc(s.status)}"><span class="visually-hidden">${esc(s.status)}</span></span>
+      <span class="who" title="${esc(s.name)}">${esc(s.name)}</span>
+      <span class="n">${num(s.listings_found)}</span>
+      ${why}
+    </div>`;
+  }).join("") ||
+    '<div class="empty"><b>Nothing collected yet</b>Press “Collect prices” to fill this in.</div>';
+
+  const refocusToggle = document.activeElement?.id === "collectorToggle";
+  const existingToggle = $("collectorToggle");
+  if (existingToggle) existingToggle.remove();
+  if (ordered.length > previewCount) {
+    $("collectorBox").insertAdjacentHTML(
+      "beforeend",
+      `<button class="showall" id="collectorToggle" type="button" aria-expanded="${collectorExpanded}">` +
+      (collectorExpanded ? "Show fewer" : `Show all ${ordered.length} stores`) + `</button>`
+    );
+    const toggle = $("collectorToggle");
+    toggle.addEventListener("click", () => {
+      collectorExpanded = !collectorExpanded;
+      paintCollector();
+      if (!collectorExpanded) $("collectorHead").scrollIntoView({ block: "nearest" });
+    });
+    if (refocusToggle) toggle.focus({ preventScroll: true });
+  }
 }
 
 async function boot() {
@@ -353,10 +456,10 @@ async function boot() {
   const drops = mv.filter((m) => m.pct < 0 && !m.fx_suspect).length;
   const dropLabel = num(drops);
   $("stats").innerHTML =
-    statTile("Listings", num(sum.listings)) +
-    statTile("Stores with data", num(sum.stores)) +
-    statTile("Price points", num(sum.points)) +
-    statTile("Price drops", dropLabel, "since last run");
+    statTile("Listings", num(sum.listings), "listingsHead", `Jump to Games and Listings (${num(sum.listings)} listings)`) +
+    statTile("Stores with data", num(sum.stores), "collectorHead", `Jump to Collector (${num(sum.stores)} stores with data)`) +
+    statTile("Price points", num(sum.points), "listingsHead", `Jump to Games and Listings (${num(sum.points)} price points)`) +
+    statTile("Price drops", dropLabel, "moversHead", `Jump to Moved since last run (${dropLabel} price drops since last run)`, "since last run");
 
   if (!hp.run) {
     $("stamp").textContent = "never collected";
@@ -367,33 +470,8 @@ async function boot() {
     if (!streaming) setRunState("idle", "Idle");
   }
 
-  const bad = hp.stores.filter((s) => s.status === "failed" || s.status === "skipped").length;
-  $("collectorSub").textContent = hp.stores.length
-    ? `${hp.stores.length} stores in the last run` + (bad ? ` · ${bad} need attention` : " · all healthy")
-    : "";
-
-  // Failing stores FIRST. A dashboard sorted by database order buries the one
-  // tile the user needs to act on somewhere in the middle of twenty-four.
-  const rank = { failed: 0, skipped: 1, partial: 2, ok: 3 };
-  const ordered = [...hp.stores].sort(
-    (a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || b.listings_found - a.listings_found);
-
-  // A healthy store is one line: glyph, name, count. Anything else earns a
-  // second line carrying the status word and the reason -- which is the only
-  // text on this panel anybody actually needs to read.
-  $("strip").innerHTML = ordered.map((s) => {
-    const healthy = s.status === "ok";
-    const why = healthy ? "" :
-      `<span class="why" title="${esc(s.detail || s.status)}">${esc(s.status)}` +
-      `${s.detail ? " · " + esc(s.detail) : ""}</span>`;
-    return `<div class="tile ${esc(s.status)}">
-      <span class="status ${esc(s.status)}"><span class="visually-hidden">${esc(s.status)}</span></span>
-      <span class="who" title="${esc(s.name)}">${esc(s.name)}</span>
-      <span class="n">${num(s.listings_found)}</span>
-      ${why}
-    </div>`;
-  }).join("") ||
-    '<div class="empty"><b>Nothing collected yet</b>Press “Collect prices” to fill this in.</div>';
+  collectorStores = hp.stores || [];
+  paintCollector();
 
   const fxCount = mv.filter((m) => m.fx_suspect).length;
   $("fxnote").innerHTML = fxCount
@@ -487,7 +565,7 @@ function paintMovers() {
             m.fx_suspect ? `<span class="tag fx">FX suspect</span>` : ""}${
             m.stale ? `<span class="tag">${esc(m.store_status || "stale")} run</span>` : ""}${
             !m.in_stock ? `<span class="tag oos">out of stock</span>` : ""}</span></div></td>
-        <td>${esc(m.store)}</td>
+        <td>${esc(m.store)}${importBadge(m.ships_from_abroad)}</td>
         <td class="num dim">${inr(m.prev_price)}</td>
         <td class="num price">${inr(m.now_price)}</td>
         <td class="num"><span class="delta ${m.pct < 0 ? "down" : "up"}">${Math.abs(m.pct).toFixed(1)}%</span></td>
@@ -521,7 +599,7 @@ $("moversStore").addEventListener("change", (event) => {
 // controls are three-way segments whose first option already means "all".
 // `game` is a match key (one game's offers, exactly -- a text search would miss
 // a shop that spells it differently); `gameTitle` is only what its chip says.
-const BLANK = { q: "", platform: "", condition: "", region: [], store: [],
+const BLANK = { q: "", platform: "", condition: "", shops: "", region: [], store: [],
                 inStock: false, game: "", gameTitle: "", sort: "price", dir: "asc", offset: 0 };
 // `view` lives outside BLANK: "Reset all" clears filters, not which view you chose.
 const state = { ...BLANK, region: [], store: [], view: "games" };
@@ -566,7 +644,7 @@ const colsFor = (view) => (view === "games" ? GAME_COLS : COLS);
 function filterParams() {
   const p = new URLSearchParams();
   if (state.q) p.set("q", state.q);
-  for (const k of ["platform", "condition"]) if (state[k]) p.set(k, state[k]);
+  for (const k of ["platform", "condition", "shops"]) if (state[k]) p.set(k, state[k]);
   // Comma-separated, matching /actions/collect?only=a,b -- one encoding for
   // "a set of ids" across the whole app. A single value produces ?store=x,
   // so old bookmarks keep working.
@@ -596,8 +674,10 @@ function readUrl() {
   const p = new URLSearchParams(location.search);
   const pick = (id, value) =>
     [...$(id).querySelectorAll("button")].find((b) => b.dataset.v === value);
-  for (const id of ["view", "platform", "condition"]) {
-    const chosen = pick(id, p.get(id) ?? (id === "view" ? state.view : ""));
+  for (const id of ["view", "platform", "condition", "shops"]) {
+    let raw = p.get(id);
+    if (id === "shops" && !raw && p.get("india_only") === "true") raw = "INDIA";
+    const chosen = pick(id, raw ?? (id === "view" ? state.view : ""));
     if (!chosen) continue;
     state[id] = chosen.dataset.v;
     $(id).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === chosen)));
@@ -666,6 +746,7 @@ function paintChips() {
   if (state.q) push("search", state.q);
   if (state.platform) push("console", state.platform === "SWITCH2" ? "Switch 2" : "Switch");
   if (state.condition) push("condition", state.condition === "NEW" ? "New" : "Pre-owned");
+  if (state.shops === "INDIA") push("shops", "India only");
   if (state.inStock) push("stock", "In stock only");
   for (const v of state.store) push("store", labelFor("store", v), v);
   for (const v of state.region) push("region", labelFor("region", v), v);
@@ -786,7 +867,7 @@ function listingRowHtml(r) {
       <td class="title-cell"><div class="clamp">
         <a class="name" href="${safeHref(r.url)}" target="_blank" rel="noopener">${esc(r.raw_title)}</a><span class="meta">${
           tags(r)}</span></div></td>
-      <td>${esc(r.store)}</td>
+      <td>${esc(r.store)}${importBadge(r.ships_from_abroad)}</td>
       <td class="num dim">${r.native_currency !== "INR"
         ? esc(r.native_currency) + " " + num(r.native_price) : ""}</td>
       <td class="num price">${inr(r.inr_price)}</td>
@@ -805,13 +886,14 @@ const offersLabel = (g) => {
  *  history -- "lowest ever" when it IS the all-time low (only with 2+ runs of
  *  history; see queries.games), otherwise the low it has been, if lower. That
  *  answers "is this a good price?" without opening the chart. */
-function priceCell(best, lowest, atLowest) {
+function priceCell(best, lowest, atLowest, extraClass = "") {
   const note = atLowest
     ? '<span class="tag low">lowest ever</span>'
     : lowest !== null && lowest !== undefined && best !== null && lowest < best
       ? `<span class="lowest">lowest ${inr(lowest)}</span>`
       : "";
-  return `<td class="num price">${inr(best)}${note ? `<span class="price-note">${note}</span>` : ""}</td>`;
+  const cls = extraClass ? `num price ${extraClass}` : "num price";
+  return `<td class="${cls}">${inr(best)}${note ? `<span class="price-note">${note}</span>` : ""}</td>`;
 }
 
 function gameRowHtml(g) {
@@ -826,7 +908,7 @@ function gameRowHtml(g) {
           g.platform === "SWITCH2" ? '<span class="tag sw2">Switch 2</span>' : ""}</span></div></td>
       ${priceCell(g.best_price, g.lowest_ever, g.at_lowest)}
       <td><a href="${safeHref(g.best_url)}" target="_blank" rel="noopener">${esc(g.best_store)}</a>` +
-      `<span class="meta">${tags({ ...best, platform: "" })}</span></td>
+      `${importBadge(g.ships_from_abroad)}<span class="meta">${tags({ ...best, platform: "" })}</span></td>
       <td class="num">${offersLabel(g)}</td>
       <td>${watchButton(g.game, g.platform, watching)}</td>
     </tr>`;
@@ -1034,6 +1116,9 @@ $("list").addEventListener("click", async (e) => {
 /* ------------------------------------------------------------ watchlist */
 
 let watched = [];
+const WATCH_PREVIEW = 8;
+let watchExpanded = false;
+let watchDealsOnly = false;
 const watchKey = (game, platform) => `${platform}|${game}`;
 // Also the key the server resolved it to (best.game): a watch saved before an
 // alias or a matcher change keeps its old key, and its ☆ must still light up.
@@ -1072,19 +1157,50 @@ function paintWatch() {
   const active = document.activeElement;
   // data-cond too: the Any/New pair share classes and game, so without it the
   // refocus would land on "Any" after pressing "New".
-  const refocus = active && $("watch").contains(active) && active.dataset.game
-    ? `.${[...active.classList].join(".")}[data-game="${CSS.escape(active.dataset.game)}"]` +
-      `[data-platform="${CSS.escape(active.dataset.platform)}"]` +
-      (active.dataset.cond ? `[data-cond="${CSS.escape(active.dataset.cond)}"]` : "") +
-      (active.dataset.shops ? `[data-shops="${CSS.escape(active.dataset.shops)}"]` : "")
-    : null;
+  let refocus = null;
+  if (active && $("watch").contains(active)) {
+    if (active.dataset.game) {
+      refocus = `.${[...active.classList].join(".")}[data-game="${CSS.escape(active.dataset.game)}"]` +
+        `[data-platform="${CSS.escape(active.dataset.platform)}"]` +
+        (active.dataset.cond ? `[data-cond="${CSS.escape(active.dataset.cond)}"]` : "") +
+        (active.dataset.shops ? `[data-shops="${CSS.escape(active.dataset.shops)}"]` : "");
+    } else if (active.dataset.wfilter) {
+      refocus = `#watchFilter button[data-wfilter="${CSS.escape(active.dataset.wfilter)}"]`;
+    } else if (active.id === "watchToggle") {
+      refocus = "#watchToggle";
+    } else if (active.id === "watchClearFilter") {
+      refocus = '#watchFilter button[data-wfilter="all"]';
+    }
+  }
 
   if (!watched.length) {
     $("watch").innerHTML = `<div class="empty compact"><b>Nothing watched yet</b>
       Press ☆ Watch on a game below, then set the price you would pay.</div>`;
     return;
   }
-  $("watch").innerHTML = `<div class="tablewrap"><table>
+
+  const deals = watched.filter((w) => w.hit || w.best?.at_lowest);
+  const visible = watchDealsOnly ? deals : watched;
+  const previewCount = Math.max(WATCH_PREVIEW, visible.filter((w) => w.hit).length);
+  const shown = watchExpanded ? visible : visible.slice(0, previewCount);
+
+  const filterBar = `<div class="watch-toolbar">
+    <div class="seg mini" id="watchFilter" role="group" aria-label="Filter watchlist">
+      <button type="button" data-wfilter="all" aria-pressed="${!watchDealsOnly}">All (${watched.length})</button>
+      <button type="button" data-wfilter="deals" aria-pressed="${watchDealsOnly}">Deals / At target (${deals.length})</button>
+    </div>
+  </div>`;
+
+  if (!visible.length) {
+    $("watch").innerHTML = filterBar +
+      `<div class="empty compact"><b>No deals or target hits right now</b>
+        None of your ${watched.length} watched games are at target or lowest ever.
+        <button type="button" class="linkish" id="watchClearFilter">Show all watched</button></div>`;
+    if (refocus) $("watch").querySelector(refocus)?.focus({ preventScroll: true });
+    return;
+  }
+
+  $("watch").innerHTML = filterBar + `<div class="tablewrap"><table>
     <caption class="visually-hidden">Watched games, best current offer and your target</caption>
     <thead><tr><th class="plain" scope="col">Game</th><th class="plain num" scope="col">Best now</th>
       <th class="plain" scope="col">Where</th>
@@ -1092,31 +1208,38 @@ function paintWatch() {
       <th class="plain" scope="col" title="India only: leave out imports, priced before customs and shipping">Shops</th>
       <th class="plain num" scope="col">Your target</th>
       <th class="plain" scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
-    <tbody>${watched.map((w) => {
+    <tbody>${shown.map((w) => {
       const b = w.best;
       const title = b ? b.title : w.game;
       // The game the server resolved the watch to: an old key follows its redirect.
       const key = b?.game ?? w.game;
+      const priceHtml = b
+        ? priceCell(b.best_price, b.lowest_ever, b.at_lowest, "watch-price")
+        : '<td class="num price watch-price">—</td>';
       return `<tr class="${w.hit ? "is-deal" : ""}">
-        <td class="title-cell"><div class="clamp"><button type="button" class="linkish name show-game"
+        <td class="title-cell watch-title"><div class="clamp"><button type="button" class="linkish name show-game"
              data-game="${esc(key)}" data-platform="${esc(w.platform)}" data-title="${esc(title)}"
              title="Show every offer for this game">${esc(title)}</button><span class="meta">${
           w.platform === "SWITCH2" ? '<span class="tag sw2">Switch 2</span>' : ""}${
           w.hit ? '<span class="status ok">at target</span>' : ""}</span></div></td>
-        ${b ? priceCell(b.best_price, b.lowest_ever, b.at_lowest) : '<td class="num price">—</td>'}
-        <td>${b ? `<a href="${safeHref(b.best_url)}" target="_blank" rel="noopener">${esc(b.best_store)}</a>` +
-              `<span class="meta">${tags({ region: b.best_region, condition: b.best_condition,
+        ${priceHtml}
+        <td class="watch-where">${b ? `<a href="${safeHref(b.best_url)}" target="_blank" rel="noopener">${esc(b.best_store)}</a>` +
+              `${importBadge(b.ships_from_abroad)}<span class="meta">${tags({ region: b.best_region, condition: b.best_condition,
                                            in_stock: b.best_in_stock })}</span>`
             : '<span class="muted">No offers right now</span>'}</td>
-        <td>${conditionToggle(w, title)}</td>
-        <td>${shopsToggle(w, title)}</td>
-        <td class="num"><input class="target" type="number" inputmode="numeric" min="1" step="1"
+        <td class="watch-cond">${conditionToggle(w, title)}</td>
+        <td class="watch-shops">${shopsToggle(w, title)}</td>
+        <td class="num watch-target"><input class="target" type="number" inputmode="numeric" min="1" step="1"
              value="${w.target ?? ""}" placeholder="₹ any" data-game="${esc(w.game)}"
              data-platform="${esc(w.platform)}" aria-label="Target price for ${esc(title)}"></td>
-        <td><button class="quiet unwatch" type="button" data-game="${esc(w.game)}"
+        <td class="watch-remove"><button class="quiet unwatch" type="button" data-game="${esc(w.game)}"
              data-platform="${esc(w.platform)}" aria-label="Stop watching ${esc(title)}">Remove</button></td>
       </tr>`;
-    }).join("")}</tbody></table></div>`;
+    }).join("")}</tbody></table>
+    ${visible.length > previewCount
+      ? `<button class="showall" id="watchToggle" type="button" aria-expanded="${watchExpanded}">` +
+        (watchExpanded ? "Show fewer" : `Show all ${visible.length} watched`) + `</button>`
+      : ""}</div>`;
   if (refocus) $("watch").querySelector(refocus)?.focus({ preventScroll: true });
 }
 
@@ -1280,6 +1403,28 @@ $("watch").addEventListener("click", async (e) => {
 });
 
 $("watch").addEventListener("click", (e) => {
+  const filterBtn = e.target.closest("button[data-wfilter]");
+  if (filterBtn) {
+    const next = filterBtn.dataset.wfilter === "deals";
+    if (next !== watchDealsOnly) {
+      watchDealsOnly = next;
+      watchExpanded = false;
+      paintWatch();
+    }
+    return;
+  }
+  if (e.target.closest("#watchClearFilter")) {
+    watchDealsOnly = false;
+    watchExpanded = false;
+    paintWatch();
+    return;
+  }
+  if (e.target.closest("#watchToggle")) {
+    watchExpanded = !watchExpanded;
+    paintWatch();
+    if (!watchExpanded) $("watchHead").scrollIntoView({ block: "nearest" });
+    return;
+  }
   const button = e.target.closest("button.show-game");
   if (button) showGame(button.dataset.game, button.dataset.platform, button.dataset.title);
 });
@@ -1337,7 +1482,7 @@ function clearFilters() {
   $("stock").checked = false;
   clearFilter("store");
   clearFilter("region");
-  for (const g of ["platform", "condition"]) {
+  for (const g of ["platform", "condition", "shops"]) {
     $(g).querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === 0)));
   }
 }
@@ -1372,7 +1517,7 @@ $("chips").addEventListener("click", (e) => {
   if (chip === "game") { state.game = ""; state.gameTitle = ""; }
   if (chip === "search") { state.q = ""; $("q").value = ""; }
   if (chip === "stock") { state.inStock = false; $("stock").checked = false; }
-  for (const [kind, group] of [["console", "platform"], ["condition", "condition"]]) {
+  for (const [kind, group] of [["console", "platform"], ["condition", "condition"], ["shops", "shops"]]) {
     if (chip === kind) {
       state[group] = "";
       $(group).querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === 0)));
@@ -1395,7 +1540,7 @@ $("q").addEventListener("input", (e) => {
   clearTimeout(debounce);
   debounce = setTimeout(() => { state.q = e.target.value.trim(); rerun(); }, 250);
 });
-for (const group of ["platform", "condition"]) {
+for (const group of ["platform", "condition", "shops"]) {
   $(group).addEventListener("click", (e) => {
     const button = e.target.closest("button");
     if (!button) return;
