@@ -45,9 +45,10 @@ class WooAdapter:
     #: smaller pages -- the same products, a lighter request each.
     SPLIT = 4
     #: The walk stops itself here and returns Partial with everything read so
-    #: far. MUST stay below CollectService.DEFAULT_HTTP_DEADLINE_S: that one
-    #: cancels the store, and a cancelled store keeps NOTHING (a test pins it).
-    TIME_BUDGET_S = 300.0
+    #: far. MUST stay below CollectService.DEFAULT_HTTP_DEADLINE_S by at least
+    #: one worst-case 3x35s+backoff request so the service's hard timeout does
+    #: not cancel the store and discard everything collected.
+    TIME_BUDGET_S = 240.0
 
     def __init__(self, client: PoliteClient) -> None:
         self._client = client
@@ -150,8 +151,9 @@ class WooAdapter:
         # raw_fetched vs expected_total answers "did we reach the end", not
         # "why is listings shorter" -- that gap is the classifier correctly
         # dropping non-game rows, which is a different and expected thing.
+        scope_noun = "search" if (not store.collections and store.search_queries) else "category"
         completeness = (
-            f" (fetched {raw_fetched} of {expected_total} in category, per the store's own count)"
+            f" (fetched {raw_fetched} of {expected_total} in {scope_noun}, per the store's own count)"
             if expected_total > 0
             else ""
         )

@@ -167,7 +167,7 @@ PROFILES: dict[str, StoreProfile] = {
         title=("h2 a span", "h2 span", "[data-cy='title-recipe'] span"),
         price=("span.a-price span.a-offscreen", "span.a-price-whole", ".a-color-price"),
         link=("h2 a", "a.a-link-normal.s-no-outline", "a[href*='/dp/']"),
-        out_of_stock=(":has-text('Currently unavailable')", ".a-color-price:has-text('unavailable')"),
+        out_of_stock=(":has-text('Currently unavailable')",),
         platform_hint=Platform.SWITCH,
         ready="div.s-main-slot",
         dismiss=("input[data-action-type='DISMISS']", "button:has-text('Continue shopping')"),
@@ -477,10 +477,11 @@ PROFILES: dict[str, StoreProfile] = {
     ),
     "gamesbaba": StoreProfile(
         # Confirmed live on DotShowroom category pages: each product card is an
-        # <a href="/product/..."> wrapping a tw-line-clamp-2 title and rupee price.
+        # <a href="/product/..."> wrapping a tw-line-clamp-2 title and a
+        # .pricingSection p rupee price.
         card=("a[href^='/product/']",),
         title=("p.tw-line-clamp-2", "p"),
-        price=("div:has(> span:text-is('₹'))", "span"),
+        price=(".pricingSection p", ".pricingSection"),
         link=("a[href^='/product/']",),
         out_of_stock=(":has-text('Out of Stock')", ":has-text('Sold Out')"),
         platform_hint=Platform.SWITCH,
@@ -508,7 +509,7 @@ PROFILES: dict[str, StoreProfile] = {
         title=(".product-card-middle a", "a.product-name", "a[href*='/products/']:not(.product-image)"),
         price=(".product-card-bottom .product-price", ".product-price"),
         link=("a.product-image", "a[href*='/products/']"),
-        out_of_stock=(".badge-danger:has-text('Out of Stock')", ":has-text('Out of Stock')"),
+        out_of_stock=(":has-text('Out of Stock')",),
         platform_hint=Platform.SWITCH,
         ready="div.product-card",
     ),
@@ -523,7 +524,8 @@ PROFILES: dict[str, StoreProfile] = {
         ready="article.theme-product-box-content",
     ),
     "playhq": StoreProfile(
-        # Confirmed live on /brands/nintendo.
+        # Confirmed live on /brands/nintendo (~22 items across 2 Load-more clicks,
+        # well below ProductivityTracker's append-pagination dilution threshold).
         card=("a.ez-product-card",),
         title=("h3", "h2", "p.font-medium", "p"),
         price=("p.font-semibold", "strong"),
@@ -536,7 +538,8 @@ PROFILES: dict[str, StoreProfile] = {
     "gamestrade": StoreProfile(
         # Confirmed live on /shop; uses official data-testid='product-card' and
         # NEXT button pagination. platform_hint stays None because /shop mixes
-        # PS5 and Switch titles.
+        # PS5 and Switch titles, and max_pages=4 bounds the walk across the
+        # PS5-heavy catalogue so trailing non-Switch pages don't waste budget.
         card=("a[data-testid='product-card']",),
         title=("h3", "h2", "p"),
         price=("span.text-gold", "span.font-black"),

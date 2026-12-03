@@ -139,6 +139,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_run_active ON run((1)) WHERE finished_at I
 -- dashboard to tell "still listed" from "the shop removed it" (web/queries.py).
 CREATE INDEX IF NOT EXISTS idx_run_store_ok ON run_store(store_id, run_id) WHERE status = 'ok';
 
+-- Latest run per store across all statuses (used by movers() stale-store check).
+CREATE INDEX IF NOT EXISTS idx_run_store_store_run ON run_store(store_id, run_id DESC);
+
+-- Fast URL+region lookup in CollectService._persist() when a merchant renames a
+-- mutable SKU so initial runs of large stores stay O(N log N) instead of O(N^2).
+CREATE INDEX IF NOT EXISTS idx_listing_store_url ON listing(store_id, url, region);
+
 -- Where a game's key went when an improved matcher re-keyed it. Watches are
 -- stored by key, so without this every matcher change silently orphans them.
 CREATE TABLE IF NOT EXISTS game_redirect (

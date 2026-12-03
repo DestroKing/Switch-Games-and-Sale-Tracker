@@ -123,6 +123,18 @@ class TestPersistence:
         ).fetchall()
         assert [p["native_price"] for p in prices] == [3999.0, 3499.0]
 
+    async def test_distinct_skus_sharing_a_url_in_one_run_stay_separate(self, conn) -> None:
+        """Two distinct SKUs emitted on the same URL in a single run must never
+        overwrite each other via the SKU-rename fallback."""
+        url = "https://s1.in/product/zelda-switch/"
+        a = replace(listing("SKU-A", price=3999.0), url=url)
+        b = replace(listing("SKU-B", price=4499.0), url=url)
+        await service(conn, {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((a, b)))}).run(
+            [store("s1")]
+        )
+        listings = conn.execute("SELECT sku FROM listing ORDER BY sku").fetchall()
+        assert [r["sku"] for r in listings] == ["SKU-A", "SKU-B"]
+
     async def test_backs_up_the_database_after_a_run(self, conn, tmp_path: Path) -> None:
         adapters = {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((listing("A"),)))}
         await service(conn, adapters, backup_dir=tmp_path / "backups").run([store("s1")])

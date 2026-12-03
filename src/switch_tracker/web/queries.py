@@ -495,10 +495,10 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             # makes the <> comparison NULL and drops the row, also as before.
             f"""
             SELECT l.id, l.raw_title, l.url, l.region, s.name AS store,
-                   cur.native_currency AS currency,
-                   cur.inr_price AS now_price, prev.inr_price AS prev_price,
-                   cur.in_stock, cur.captured_at,
-                   cur.run_id AS cur_run_id,
+                   latest.native_currency AS currency,
+                   latest.inr_price AS now_price, prev.inr_price AS prev_price,
+                   latest.in_stock, latest.captured_at,
+                   latest.run_id AS cur_run_id,
                    (
                        SELECT MAX(rs.run_id) FROM run_store rs
                        WHERE rs.store_id = l.store_id
@@ -510,14 +510,11 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                    ) AS store_status
             FROM listing l
             JOIN store s ON s.id = l.store_id
-            JOIN price_point cur ON cur.id = {_LATEST_ID}
+            JOIN price_point latest ON latest.id = {_LATEST_ID}
             JOIN price_point prev ON prev.id = {_PREVIOUS_ID}
-            WHERE cur.inr_price <> prev.inr_price
+            WHERE latest.inr_price <> prev.inr_price
             AND prev.inr_price > 0
-            AND cur.run_id >= COALESCE((
-                SELECT MAX(rs.run_id) FROM run_store rs
-                WHERE rs.store_id = l.store_id AND rs.status = 'ok'
-            ), 0)
+            AND {_STILL_LISTED}
             """
         )
     )

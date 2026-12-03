@@ -65,6 +65,26 @@ class TestProfiles:
                 assert isinstance(value, tuple), f"{store_id}.{field}"
                 assert value, f"{store_id}.{field} is empty"
 
+    def test_card_scrape_selectors_use_only_standard_css(self) -> None:
+        """_CARD_SCRAPE executes card/title/price/link via native DOM querySelector(),
+        and only emulates bare ':has-text(...)' in out_of_stock. Playwright-only
+        pseudo-classes like :text-is() or compound .cls:has-text() silently throw
+        SyntaxError in querySelector and degrade extraction."""
+        pw_only = (":text-is(", ":has-text(", ":text(")
+        for store_id, profile in PROFILES.items():
+            for field in ("card", "title", "price", "link"):
+                for selector in getattr(profile, field):
+                    for bad in pw_only:
+                        assert bad not in selector, (
+                            f"{store_id}.{field} has Playwright-only {bad}: {selector}"
+                        )
+            for selector in profile.out_of_stock:
+                if ":has-text(" in selector:
+                    assert selector.startswith(":has-text("), (
+                        f"{store_id}.out_of_stock has compound :has-text() not emulated by _CARD_SCRAPE: "
+                        f"{selector}"
+                    )
+
     def test_gamepookie_pages_by_a_load_more_button(self) -> None:
         """It has no pagination at all -- confirmed on the live site.
 
@@ -357,7 +377,7 @@ class TestConditionResolution:
         """
         assert [k for k, v in PROFILES.items() if v.default_condition is not None] == ["cex_in"]
 
-    def test_exactly_one_store_reads_condition_from_card_text(self) -> None:
+    def test_only_the_listed_stores_read_condition_from_card_text(self) -> None:
         assert [k for k, v in PROFILES.items() if v.condition_from_context] == ["gameland", "swamitechhub"]
 
 
