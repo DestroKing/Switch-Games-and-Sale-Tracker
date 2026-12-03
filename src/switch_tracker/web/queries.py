@@ -492,13 +492,27 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             SELECT l.id, l.raw_title, l.url, l.region, s.name AS store,
                    cur.native_currency AS currency,
                    cur.inr_price AS now_price, prev.inr_price AS prev_price,
-                   cur.in_stock, cur.captured_at
+                   cur.in_stock, cur.captured_at,
+                   cur.run_id AS cur_run_id,
+                   (
+                       SELECT MAX(rs.run_id) FROM run_store rs
+                       WHERE rs.store_id = l.store_id
+                   ) AS last_store_run_id,
+                   (
+                       SELECT rs.status FROM run_store rs
+                       WHERE rs.store_id = l.store_id
+                       ORDER BY rs.run_id DESC LIMIT 1
+                   ) AS store_status
             FROM listing l
             JOIN store s ON s.id = l.store_id
             JOIN price_point cur ON cur.id = {_LATEST_ID}
             JOIN price_point prev ON prev.id = {_PREVIOUS_ID}
             WHERE cur.inr_price <> prev.inr_price
             AND prev.inr_price > 0
+            AND cur.run_id >= COALESCE((
+                SELECT MAX(rs.run_id) FROM run_store rs
+                WHERE rs.store_id = l.store_id AND rs.status = 'ok'
+            ), 0)
             """
         )
     )
@@ -516,11 +530,20 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     for row in rows:
         pct = pct_of(row)
         key = f"{row['currency']}:{pct:.1f}"
+        cur_run_id = row.pop("cur_run_id")
+        last_store_run_id = row.pop("last_store_run_id")
+        store_status = row.get("store_status")
+        stale = bool(
+            last_store_run_id is not None
+            and cur_run_id < last_store_run_id
+            and store_status in ("failed", "partial")
+        )
         enriched.append(
             {
                 **row,
                 "pct": pct,
                 "in_stock": bool(row["in_stock"]),
+                "stale": stale,
                 # A rupee price cannot move because of the rupee.
                 "fx_suspect": clusters[key] >= FX_CLUSTER_THRESHOLD and row["currency"] != "INR",
             }

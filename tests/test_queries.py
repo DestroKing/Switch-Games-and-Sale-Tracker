@@ -559,6 +559,65 @@ class TestMovers:
         add_price(conn, 1, 2, 2999, at="2026-08-15", currency="USD")
         assert not queries.movers(conn)[0]["fx_suspect"]
 
+    def test_excludes_listings_disappeared_after_a_later_ok_run(self, conn) -> None:
+        """A listing that dropped in run 2 but was gone when the store ran ok
+        in run 3 is delisted, not a live price move."""
+        add_listing(conn, 1, "nistore", "Zelda")
+        add_price(conn, 1, 1, 4499, at="2026-08-01")
+        add_price(conn, 1, 2, 3599, at="2026-08-15")
+        conn.execute("INSERT OR IGNORE INTO run (id, started_at) VALUES (3, '2026-08-20')")
+        conn.execute(
+            "INSERT INTO run_store (run_id, store_id, status, listings_found, duration_ms) "
+            "VALUES (2, 'nistore', 'ok', 1, 100), (3, 'nistore', 'ok', 10, 100)"
+        )
+        assert queries.movers(conn) == []
+
+    def test_keeps_movers_when_store_fails_in_a_later_run_and_marks_them_stale(self, conn) -> None:
+        """A failed run must not erase a store's last valid movers, but the UI
+        should know the store's latest run failed."""
+        add_listing(conn, 1, "nistore", "Zelda")
+        add_price(conn, 1, 1, 4499, at="2026-08-01")
+        add_price(conn, 1, 2, 3599, at="2026-08-15")
+        conn.execute("INSERT OR IGNORE INTO run (id, started_at) VALUES (3, '2026-08-20')")
+        conn.execute(
+            "INSERT INTO run_store (run_id, store_id, status, listings_found, duration_ms) "
+            "VALUES (2, 'nistore', 'ok', 1, 100), (3, 'nistore', 'failed', 0, 100)"
+        )
+        movers = queries.movers(conn)
+        assert len(movers) == 1
+        assert movers[0]["id"] == 1
+        assert movers[0]["stale"] is True
+        assert movers[0]["store_status"] == "failed"
+
+    def test_keeps_movers_when_store_has_a_partial_run_without_the_listing(self, conn) -> None:
+        add_listing(conn, 1, "nistore", "Zelda")
+        add_price(conn, 1, 1, 4499, at="2026-08-01")
+        add_price(conn, 1, 2, 3599, at="2026-08-15")
+        conn.execute("INSERT OR IGNORE INTO run (id, started_at) VALUES (3, '2026-08-20')")
+        conn.execute(
+            "INSERT INTO run_store (run_id, store_id, status, listings_found, duration_ms) "
+            "VALUES (2, 'nistore', 'ok', 1, 100), (3, 'nistore', 'partial', 5, 100)"
+        )
+        movers = queries.movers(conn)
+        assert len(movers) == 1
+        assert movers[0]["stale"] is True
+        assert movers[0]["store_status"] == "partial"
+
+    def test_keeps_movers_for_other_stores_during_a_single_store_run(self, conn) -> None:
+        """Running a single store must not wipe or mark stale another store's movers."""
+        add_listing(conn, 1, "nistore", "Zelda")
+        add_price(conn, 1, 1, 4499, at="2026-08-01")
+        add_price(conn, 1, 2, 3599, at="2026-08-15")
+        conn.execute("INSERT OR IGNORE INTO run (id, started_at) VALUES (3, '2026-08-20')")
+        conn.execute(
+            "INSERT INTO run_store (run_id, store_id, status, listings_found, duration_ms) "
+            "VALUES (2, 'nistore', 'ok', 1, 100), (3, 'amazon', 'ok', 50, 100)"
+        )
+        movers = queries.movers(conn)
+        assert len(movers) == 1
+        assert movers[0]["stale"] is False
+        assert movers[0]["store_status"] == "ok"
+
 
 class TestFacets:
     def test_populates_the_filters_from_what_is_actually_present(self, conn) -> None:

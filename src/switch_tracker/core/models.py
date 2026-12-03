@@ -100,6 +100,9 @@ class StoreConfig:
     enabled: bool
     #: Shopify/Woo: restrict the crawl to these collection or category slugs.
     collections: tuple[str, ...] = ()
+    #: WooCommerce: optional ``?search=<term>`` queries when ``collections`` is
+    #: empty (e.g. a WAF blocks ``category=`` while allowing ``search=``).
+    search_queries: tuple[str, ...] = ()
     #: BROWSER adapters: category or search URLs to walk, "{p}" substituted.
     search_urls: tuple[str, ...] = ()
     #: Asserted platform for stores whose catalogue is known to be Switch-only.

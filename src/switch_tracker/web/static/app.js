@@ -485,6 +485,7 @@ function paintMovers() {
           <a class="name" href="${safeHref(m.url)}" target="_blank" rel="noopener">${esc(m.raw_title)}</a><span class="meta">${
             m.region !== "IN" ? `<span class="tag">${esc(m.region)}</span>` : ""}${
             m.fx_suspect ? `<span class="tag fx">FX suspect</span>` : ""}${
+            m.stale ? `<span class="tag">${esc(m.store_status || "stale")} run</span>` : ""}${
             !m.in_stock ? `<span class="tag oos">out of stock</span>` : ""}</span></div></td>
         <td>${esc(m.store)}</td>
         <td class="num dim">${inr(m.prev_price)}</td>

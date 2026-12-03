@@ -58,11 +58,16 @@ class WooAdapter:
         if base_path is None:
             return Failed("no Store API at either known path")
 
-        category_values = (
-            [await self._resolve_category(store, slug) for slug in store.collections]
-            if store.collections
-            else [None]
-        )
+        if store.collections:
+            category_values = [await self._resolve_category(store, slug) for slug in store.collections]
+            queries = [
+                (f"category {category or 'all'}", f"&category={quote(category)}" if category else "")
+                for category in category_values
+            ]
+        elif store.search_queries:
+            queries = [(f"search '{q}'", f"&search={quote(q)}") for q in store.search_queries]
+        else:
+            queries = [("category all", "")]
 
         rows: list[tuple[RawListing, str]] = []
         problems: list[str] = []
@@ -72,11 +77,10 @@ class WooAdapter:
         started = loop.time()
         out_of_time = False
 
-        for category in category_values:
+        for scope_label, suffix in queries:
             if out_of_time:
                 break
-            suffix = f"&category={quote(category)}" if category else ""
-            # Read ONCE per category query, not once per page.
+            # Read ONCE per category/search query, not once per page.
             #
             # Accumulating this inside the page loop (an earlier bug) made a
             # 213-item category over three pages report 639 expected and
@@ -90,15 +94,14 @@ class WooAdapter:
                 # must still read something rather than return nothing.
                 if (page > 1 or rows) and loop.time() - started > self.TIME_BUDGET_S:
                     problems.append(
-                        f"stopped after {self.TIME_BUDGET_S:.0f}s, "
-                        f"before category {category or 'all'} page {page}"
+                        f"stopped after {self.TIME_BUDGET_S:.0f}s, before {scope_label} page {page}"
                     )
                     out_of_time = True
                     break
                 response = await self._page(store, base_path, suffix, page)
                 if not response.ok:
                     error = f"HTTP {response.status}" if response.status else response.body[:200]
-                    problems.append(f"category {category or 'all'}, page {page}: {error}")
+                    problems.append(f"{scope_label}, page {page}: {error}")
                     # One page that failed even as smaller pages is skipped, not
                     # the end of the walk: the store's own count says whether
                     # more products lie past it. Two in a row means the store
@@ -121,10 +124,10 @@ class WooAdapter:
                 try:
                     products = json.loads(response.body)
                 except ValueError:
-                    problems.append(f"category {category or 'all'}, page {page}: invalid JSON")
+                    problems.append(f"{scope_label}, page {page}: invalid JSON")
                     break
                 if not isinstance(products, list):
-                    problems.append(f"category {category or 'all'}, page {page}: expected a product list")
+                    problems.append(f"{scope_label}, page {page}: expected a product list")
                     break
                 if not products:
                     break
