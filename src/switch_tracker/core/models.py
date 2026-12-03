@@ -114,6 +114,11 @@ class StoreConfig:
     #: "Indian shops only" ignores these. About the SHOP, not the game's region:
     #: an importer selling Japanese pressings from India has already paid duty.
     ships_from_abroad: bool = False
+    #: Fallback region for API adapters when a listing title names no region.
+    #: Domestic Indian stores default to IN; North American import stores like
+    #: PNP Games and VideoGamesPlus default to US while explicit (EU)/(JP) tags
+    #: in titles still override it.
+    default_region: Region = Region.IN
     note: str = ""
 
 

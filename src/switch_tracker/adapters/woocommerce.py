@@ -27,7 +27,6 @@ from switch_tracker.core.models import (
     Platform,
     ProductKind,
     RawListing,
-    Region,
     StoreConfig,
 )
 from switch_tracker.core.parse import classify, infer_condition, infer_region, parse_price
@@ -267,7 +266,7 @@ class WooAdapter:
             native_price=price,
             in_stock=product.get("is_in_stock") is not False,
             platform=result.platform,
-            region=infer_region(name, Region.IN),
+            region=infer_region(name, store.default_region),
             condition=infer_condition(context),
             image_url=str(images[0].get("src")) if images else None,
         )

@@ -11,7 +11,16 @@ import pytest
 from switch_tracker.adapters.base import NullSink
 from switch_tracker.adapters.woocommerce import WooAdapter
 from switch_tracker.core.http import PoliteClient
-from switch_tracker.core.models import AdapterKind, Condition, Failed, Ok, Partial, Platform, StoreConfig
+from switch_tracker.core.models import (
+    AdapterKind,
+    Condition,
+    Failed,
+    Ok,
+    Partial,
+    Platform,
+    Region,
+    StoreConfig,
+)
 
 V1 = "/wp-json/wc/store/v1/products"
 LEGACY = "/wp-json/wc/store/products"
@@ -298,3 +307,18 @@ class TestFailures:
         recorder.plan(V1, page(product(1, "Canon EOS R5 Camera")))
         result = await adapter.fetch(store_at(base, platform_hint=None), NullSink())
         assert isinstance(result, Failed)
+
+    async def test_uses_store_default_region_while_title_tags_override(self, adapter, server) -> None:
+        base, recorder = server
+        recorder.plan(
+            V1,
+            page(
+                product(1, "Mario Kart World - Switch"),
+                product(2, "River City Girls (EU) - Switch"),
+            ),
+        )
+        result = await adapter.fetch(store_at(base, default_region=Region.US), NullSink())
+        assert isinstance(result, Ok)
+        by_sku = {item.sku: item.region for item in result.listings}
+        assert by_sku["1"] is Region.US
+        assert by_sku["2"] is Region.EU

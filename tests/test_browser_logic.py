@@ -44,6 +44,12 @@ class TestProfiles:
             "gameland",
             "gamepookie",
             "cex_in",
+            "gamesbaba",
+            "swamitechhub",
+            "ulgworld",
+            "levelupgames",
+            "playhq",
+            "gamestrade",
         }
         assert expected == set(PROFILES)
 
@@ -352,7 +358,7 @@ class TestConditionResolution:
         assert [k for k, v in PROFILES.items() if v.default_condition is not None] == ["cex_in"]
 
     def test_exactly_one_store_reads_condition_from_card_text(self) -> None:
-        assert [k for k, v in PROFILES.items() if v.condition_from_context] == ["gameland"]
+        assert [k for k, v in PROFILES.items() if v.condition_from_context] == ["gameland", "swamitechhub"]
 
 
 class TestAddedBrowserProfiles:
@@ -607,6 +613,12 @@ class TestPagingPathSelection:
             "gameland": "url",
             "gamepookie": "click",
             "cex_in": "url",
+            "gamesbaba": "click",
+            "swamitechhub": "click",
+            "ulgworld": "click",
+            "levelupgames": "click",
+            "playhq": "click",
+            "gamestrade": "click",
         }
 
 
