@@ -743,7 +743,17 @@ td.price .lowest { color: var(--ink-3); }
 /* The per-watch Any / New only toggle: the toolbar's segmented control, compact. */
 .seg.mini button { padding: 3px var(--s2); font-size: var(--t-label); min-height: 24px; }
 .watch-note .linkish { margin-left: var(--s1); text-decoration: underline; }
-.watch-toolbar { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
+.watch-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
+.watch-local-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--s2) var(--s3); margin-bottom: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
+  font-size: var(--t-sm); color: var(--ink-2);
+}
+.watch-local-notice { flex: 1 1 220px; min-width: 0; }
+.watch-local-actions { display: flex; flex-wrap: wrap; gap: var(--s2); flex: none; }
+.watch-local-actions button { padding: var(--s1) var(--s2); font-size: var(--t-sm); }
 
 /* A watched game's name opens its offers: still read as the name, so the
    underline is the only thing that says it can be clicked. */

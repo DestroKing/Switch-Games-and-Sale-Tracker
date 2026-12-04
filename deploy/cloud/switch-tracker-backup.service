@@ -1,0 +1,8 @@
+[Unit]
+Description=switch-tracker off-server backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/switch-tracker/deploy/cloud/backup.sh

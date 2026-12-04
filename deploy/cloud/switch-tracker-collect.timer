@@ -1,0 +1,10 @@
+[Unit]
+Description=switch-tracker collection every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00 Asia/Kolkata
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

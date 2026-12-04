@@ -1,5 +1,10 @@
 import { $, esc, safeHref, inr, importBadge, tags, priceCell } from "./dom.js";
 import { api } from "./api.js";
+import { ADMIN } from "./state.js";
+
+const LOCAL_STORAGE_KEY = "switch-tracker:watchlist:v1";
+const MAX_LOCAL_WATCH = 500;
+const LOCAL_EVAL_CONCURRENCY = 8;
 
 let watched = [];
 const WATCH_PREVIEW = 8;
@@ -25,15 +30,142 @@ export function getWatchedItem(game, platform) {
   );
 }
 
-export async function loadWatch() {
+function normalizeLocalEntry(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const game = typeof raw.game === "string" ? raw.game.trim() : "";
+  if (!game || game.length > 300) return null;
+  const platform = raw.platform;
+  if (platform !== "SWITCH" && platform !== "SWITCH2") return null;
+
+  let target = null;
+  if (raw.target !== null && raw.target !== undefined) {
+    if (typeof raw.target !== "number" || !Number.isFinite(raw.target) || raw.target <= 0 || raw.target > 100000) {
+      return null;
+    }
+    target = raw.target;
+  }
+
+  const condition = raw.condition === undefined ? "ANY" : raw.condition;
+  if (condition !== "ANY" && condition !== "NEW") return null;
+
+  const shops = raw.shops === undefined ? "ALL" : raw.shops;
+  if (shops !== "ALL" && shops !== "INDIA") return null;
+
+  return { game, platform, target, condition, shops };
+}
+
+function rawItemsFromWatched() {
+  return watched.map((w) => ({
+    game: w.game,
+    platform: w.platform,
+    target: w.target ?? null,
+    condition: w.condition || "ANY",
+    shops: w.shops || "ALL",
+  }));
+}
+
+function readLocalItems() {
+  let raw;
   try {
-    watched = await api("/api/watchlist");
+    raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+  } catch {
+    watchNote(`<span class="status failed">Browser storage is unavailable — watchlist changes will not persist.</span>`, 8000);
+    return rawItemsFromWatched();
+  }
+  if (!raw) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    watchNote(`<span class="status failed">Stored watchlist data could not be read.</span>`, 8000);
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const byKey = new Map();
+  for (const entry of parsed) {
+    const clean = normalizeLocalEntry(entry);
+    if (!clean) continue;
+    const k = watchKey(clean.game, clean.platform);
+    if (!byKey.has(k) && byKey.size >= MAX_LOCAL_WATCH) break;
+    byKey.set(k, clean);
+  }
+  return [...byKey.values()];
+}
+
+function writeLocalItems(items) {
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
+    return true;
+  } catch {
+    watchNote(`<span class="status failed">Could not save to browser storage — changes may not persist.</span>`, 8000);
+    return false;
+  }
+}
+
+function sortWatched(list) {
+  return list.sort((a, b) => {
+    if (Boolean(a.hit) !== Boolean(b.hit)) return a.hit ? -1 : 1;
+    const aLow = Boolean(a.best?.at_lowest);
+    const bLow = Boolean(b.best?.at_lowest);
+    if (aLow !== bLow) return aLow ? -1 : 1;
+    const aStock = Boolean(a.best?.best_in_stock);
+    const bStock = Boolean(b.best?.best_in_stock);
+    if (aStock !== bStock) return aStock ? -1 : 1;
+    const aTitle = (a.best?.title || a.game).toLowerCase();
+    const bTitle = (b.best?.title || b.game).toLowerCase();
+    return aTitle.localeCompare(bTitle);
+  });
+}
+
+const MAX_IMPORT_BYTES = 1024 * 1024;
+let watchSeq = 0;
+const localItemSeq = new Map();
+
+async function evaluateLocalItem(item) {
+  const p = new URLSearchParams({ game: item.game, platform: item.platform, limit: "10" });
+  if (item.condition === "NEW") p.set("condition", "NEW");
+  if (item.shops === "INDIA") p.set("shops", "INDIA");
+  const data = await api(`/api/games?${p.toString()}`);
+  const rows = Array.isArray(data?.rows) ? data.rows : [];
+  const best = rows.find((r) => r.game === item.game && r.platform === item.platform) ?? null;
+  const hit = Boolean(
+    item.target !== null &&
+    best &&
+    best.best_in_stock &&
+    best.best_price != null &&
+    best.best_price <= item.target
+  );
+  return { ...item, best, hit };
+}
+
+async function evaluateLocalList(items) {
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const idx = next++;
+      out[idx] = await evaluateLocalItem(items[idx]);
+    }
+  }
+  const workers = Array.from({ length: Math.min(LOCAL_EVAL_CONCURRENCY, items.length) }, worker);
+  await Promise.all(workers);
+  return sortWatched(out);
+}
+
+export async function loadWatch() {
+  const seq = ++watchSeq;
+  let next;
+  try {
+    next = ADMIN ? await api("/api/watchlist") : await evaluateLocalList(readLocalItems());
   } catch (err) {
+    if (seq !== watchSeq) return;
     $("watch").innerHTML =
       `<div class="notice error" role="alert"><div><b>Could not read the watchlist.</b> ` +
       `${esc(err.message)}</div></div>`;
     return;
   }
+  if (seq !== watchSeq) return;
+  watched = next;
   paintWatch();
 }
 
@@ -167,15 +299,75 @@ function shopsToggle(w, title) {
  *  overwrite each other -- not even when one's request is still in flight
  *  while the other's is sent. ``null`` target is sent: it means "no target". */
 export async function saveWatch(game, platform, target, condition, shops) {
-  const body = { game, platform };
-  if (target !== undefined) body.target = target;
-  if (condition) body.condition = condition;
-  if (shops) body.shops = shops;
-  watched = await api("/api/watchlist", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  if (ADMIN) {
+    const body = { game, platform };
+    if (target !== undefined) body.target = target;
+    if (condition) body.condition = condition;
+    if (shops) body.shops = shops;
+    watched = await api("/api/watchlist", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    paintWatch();
+    return;
+  }
+
+  const items = rawItemsFromWatched();
+  const idx = items.findIndex((w) => w.game === game && w.platform === platform);
+  let candidate;
+  if (idx >= 0) {
+    const prev = items[idx];
+    candidate = {
+      game,
+      platform,
+      target: target === undefined ? prev.target : target,
+      condition: condition || prev.condition || "ANY",
+      shops: shops || prev.shops || "ALL",
+    };
+  } else {
+    if (items.length >= MAX_LOCAL_WATCH) {
+      throw new Error(`Watchlist is full (max ${MAX_LOCAL_WATCH} games).`);
+    }
+    candidate = {
+      game,
+      platform,
+      target: target === undefined ? null : target,
+      condition: condition || "ANY",
+      shops: shops || "ALL",
+    };
+  }
+
+  const updated = normalizeLocalEntry(candidate);
+  if (!updated) {
+    throw new Error("Target price must be between ₹1 and ₹1,00,000.");
+  }
+
+  // Update in-memory watched synchronously before awaiting network so back-to-back
+  // edits (e.g. typing a target then clicking "New only") never clobber each other.
+  const k = watchKey(game, platform);
+  const mySeq = ++watchSeq;
+  localItemSeq.set(k, mySeq);
+
+  const prevWatched = watched.map((w) => ({ ...w }));
+  const wIdx = watched.findIndex((w) => w.game === game && w.platform === platform);
+  const optimistic = wIdx >= 0
+    ? { ...watched[wIdx], ...updated }
+    : { ...updated, best: null, hit: false };
+  if (wIdx >= 0) watched[wIdx] = optimistic;
+  else watched.push(optimistic);
+
+  if (!writeLocalItems(rawItemsFromWatched())) {
+    watched = prevWatched;
+    throw new Error("Browser storage is unavailable or full.");
+  }
+
+  const evaluated = await evaluateLocalItem(updated);
+  if (localItemSeq.get(k) !== mySeq) return;
+  const curIdx = watched.findIndex((w) => w.game === game && w.platform === platform);
+  if (curIdx < 0) return;
+  watched[curIdx] = evaluated;
+  sortWatched(watched);
   paintWatch();
 }
 
@@ -188,7 +380,14 @@ export async function dropWatch(game, platform) {
     ?? watched.find((w) => w.best?.game === game && w.platform === platform);
   // Delete by the STORED key: a ☆ in the table carries the game's current key.
   game = previous?.game ?? game;
-  watched = await api(`/api/watchlist?${new URLSearchParams({ game, platform })}`, { method: "DELETE" });
+  if (ADMIN) {
+    watched = await api(`/api/watchlist?${new URLSearchParams({ game, platform })}`, { method: "DELETE" });
+  } else {
+    const k = watchKey(game, platform);
+    localItemSeq.set(k, ++watchSeq);
+    watched = watched.filter((w) => !(w.game === game && w.platform === platform));
+    if (!writeLocalItems(rawItemsFromWatched())) return;
+  }
   paintWatch();
   if (!previous) return;
   const name = previous.best?.title || game;
@@ -359,4 +558,89 @@ export function initWatchlist({ onOpenDrawer }) {
       });
     }
   });
+
+  const exportBtn = $("watchExport");
+  if (exportBtn) {
+    exportBtn.addEventListener("click", () => {
+      const payload = rawItemsFromWatched();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "switch-tracker-watchlist.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      watchNote(
+        `<span class="status ok">Exported ${payload.length} watched ${payload.length === 1 ? "game" : "games"}</span>`
+      );
+    });
+  }
+
+  const importBtn = $("watchImport");
+  const importFile = $("watchImportFile");
+  if (importBtn && importFile) {
+    importBtn.addEventListener("click", () => importFile.click());
+    importFile.addEventListener("change", async () => {
+      const file = importFile.files?.[0];
+      importFile.value = "";
+      if (!file) return;
+      if (file.size > MAX_IMPORT_BYTES) {
+        watchNote(`<span class="status failed">Import failed: file is too large (max 1 MB).</span>`, 6000);
+        return;
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(await file.text());
+      } catch {
+        watchNote(`<span class="status failed">Import failed: file is not valid JSON.</span>`, 6000);
+        return;
+      }
+
+      if (!Array.isArray(parsed)) {
+        watchNote(`<span class="status failed">Import failed: expected a JSON array of watched games.</span>`, 6000);
+        return;
+      }
+
+      const incoming = [];
+      for (let i = 0; i < parsed.length; i++) {
+        const clean = normalizeLocalEntry(parsed[i]);
+        if (!clean) {
+          watchNote(
+            `<span class="status failed">Import failed: entry #${i + 1} has invalid game, platform, target, condition, or shops.</span>`,
+            6000
+          );
+          return;
+        }
+        incoming.push(clean);
+      }
+
+      const merged = new Map();
+      for (const item of rawItemsFromWatched()) {
+        merged.set(watchKey(item.game, item.platform), item);
+      }
+      let importedCount = 0;
+      let skippedCount = 0;
+      for (const item of incoming) {
+        const k = watchKey(item.game, item.platform);
+        if (!merged.has(k) && merged.size >= MAX_LOCAL_WATCH) {
+          skippedCount++;
+          continue;
+        }
+        merged.set(k, item);
+        importedCount++;
+      }
+
+      const saved = writeLocalItems([...merged.values()]);
+      if (!saved) return;
+      await loadWatch();
+      syncWatchButtons();
+      const skipNote = skippedCount ? ` (${skippedCount} skipped: limit ${MAX_LOCAL_WATCH})` : "";
+      watchNote(
+        `<span class="status ok">Imported ${importedCount} watched ${importedCount === 1 ? "game" : "games"}${skipNote}</span>`
+      );
+    });
+  }
 }

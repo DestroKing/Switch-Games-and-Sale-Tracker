@@ -1,0 +1,38 @@
+# Global options. Caddy's admin API (localhost:2019) is unauthenticated, and anything
+# on this VM -- including a compromised Chromium -- could use it to drop basic_auth.
+# Turned off: config changes need `systemctl restart caddy`, never `reload`.
+{
+    admin off
+}
+
+# NEVER rewrite the upstream Host header here. The app checks the public host;
+# rewriting it to 127.0.0.1 would not "fix a 403", it would bypass the guard's design.
+{$TRACKER_PUBLIC_HOST} {
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+        X-Frame-Options DENY
+        X-Robots-Tag "noindex, nofollow"
+        Content-Security-Policy "default-src 'self'; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    }
+    handle /robots.txt {
+        respond "User-agent: *
+Disallow: /
+" 200
+    }
+    redir /admin /admin/
+    handle_path /admin/* {
+        basic_auth {
+            {$ADMIN_USER} {$ADMIN_HASH}
+        }
+        reverse_proxy 127.0.0.1:4173 {
+            header_up X-Tracker-Admin {$TRACKER_ADMIN_TOKEN}
+        }
+    }
+    handle {
+        reverse_proxy 127.0.0.1:4173 {
+            header_up -X-Tracker-Admin
+        }
+    }
+}

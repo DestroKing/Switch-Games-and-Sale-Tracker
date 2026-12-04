@@ -163,8 +163,9 @@ def _seed_fixture_db(tmp_path: Path) -> Path:
     return db_path
 
 
-@pytest.fixture
-def live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def _run_live_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cloud: bool = False
+) -> Iterator[str]:
     """Run the real FastAPI dashboard on an ephemeral port against tmp_path."""
     monkeypatch.setenv("TRACKER_DATA_DIR", str(tmp_path))
     paths.data_dir.cache_clear()
@@ -183,6 +184,14 @@ def live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str
         launcher = RunLauncher(conn, PidLock(tmp_path / "run.lock"), spawn=forbid_spawn, db_lock=deps.db_lock)
 
         sock, port = _bind_ephemeral_socket()
+        if cloud:
+            monkeypatch.setenv("TRACKER_MODE", "cloud")
+            monkeypatch.setenv("TRACKER_PUBLIC_HOST", f"127.0.0.1:{port}")
+            monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "0123456789abcdefghijklmnopqrstuvwxyzABCD")
+        else:
+            for var in ("TRACKER_MODE", "TRACKER_PUBLIC_HOST", "TRACKER_ADMIN_TOKEN"):
+                monkeypatch.delenv(var, raising=False)
+
         app = create_app(port)
         app.dependency_overrides[deps.get_conn] = lambda: conn
         app.dependency_overrides[deps.get_launcher] = lambda: launcher
@@ -214,6 +223,16 @@ def live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str
         paths.data_dir.cache_clear()
 
 
+@pytest.fixture
+def live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    yield from _run_live_server(tmp_path, monkeypatch, cloud=False)
+
+
+@pytest.fixture
+def cloud_live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    yield from _run_live_server(tmp_path, monkeypatch, cloud=True)
+
+
 @pytest.fixture(scope="module")
 def chromium_browser() -> Iterator[Browser]:
     with sync_playwright() as p:
@@ -232,6 +251,7 @@ class _NetworkAudit:
         self.bad_responses: list[tuple[int, str]] = []
         self.js_modules: dict[str, list[int]] = {}
         self.game_history_statuses: list[int] = []
+        self.requested_paths: list[str] = []
 
     def attach(self, page: Page) -> None:
         page.on("console", lambda msg: self.console_errors.append(msg.text) if msg.type == "error" else None)
@@ -243,6 +263,7 @@ class _NetworkAudit:
         if url != self.base_url and not url.startswith(f"{self.base_url}/"):
             return
         parsed = urlparse(url)
+        self.requested_paths.append(parsed.path)
         if response.status >= 400:
             self.bad_responses.append((response.status, url))
         if parsed.path.startswith("/static/js/") and parsed.path.endswith(".js"):
@@ -358,6 +379,110 @@ def test_dashboard_smoke_mobile(live_server: str, chromium_browser: Browser) -> 
 
         mobile_sort.select_option("price:desc")
         expect(first_title).to_contain_text("Xenoblade")
+
+        _assert_no_horizontal_overflow(page)
+        audit.assert_clean()
+    finally:
+        context.close()
+
+
+def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browser: Browser) -> None:
+    context = chromium_browser.new_context(viewport={"width": 390, "height": 844})
+    try:
+        page = context.new_page()
+        audit = _NetworkAudit(cloud_live_server)
+        audit.attach(page)
+
+        page.goto(cloud_live_server, wait_until="networkidle")
+
+        # Admin controls must not be rendered in anonymous cloud mode.
+        expect(page.locator('[data-action="collect"]')).to_have_count(0)
+        expect(page.locator('[data-action="covers"]')).to_have_count(0)
+
+        # Browser-local notice and Export/Import buttons are visible.
+        expect(page.locator("#watchLocalBar")).to_be_visible()
+        expect(page.locator("#watchLocalBar")).to_contain_text(
+            "Saved in this browser only — export/import JSON to move devices."
+        )
+        expect(page.locator("#watchExport")).to_be_visible()
+        expect(page.locator("#watchImport")).to_be_visible()
+
+        # Games load and Watchlist starts empty (never reads server watchlist.local.json).
+        expect(page.locator("#list table.table-games tbody tr")).to_have_count(3)
+        expect(page.locator("#watch")).to_contain_text("Nothing watched yet")
+        _assert_no_horizontal_overflow(page)
+
+        # Clicking Watch on Hades adds it to localStorage and renders it in Watchlist.
+        hades_row = page.locator("#list table.table-games tbody tr", has_text="Hades")
+        hades_watch = hades_row.locator("button.watch")
+        expect(hades_watch).to_contain_text("☆ Watch")
+        hades_watch.click()
+
+        expect(hades_watch).to_contain_text("★ Watching")
+        expect(page.locator("#watch")).to_contain_text("Hades")
+        stored = page.evaluate(
+            "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
+        )
+        assert len(stored) == 1
+        assert stored[0]["platform"] == "SWITCH"
+        assert "hades" in stored[0]["game"].lower()
+
+        # Persists across a full reload.
+        page.reload(wait_until="networkidle")
+        expect(page.locator("#watch")).to_contain_text("Hades")
+        expect(
+            page.locator("#list table.table-games tbody tr", has_text="Hades").locator("button.watch")
+        ).to_contain_text("★ Watching")
+        _assert_no_horizontal_overflow(page)
+
+        # Editing target price and toggling condition persist to localStorage cleanly.
+        target_input = page.locator("#watch input.target").first
+        target_input.fill("3200")
+        target_input.press("Enter")
+        expect(page.locator("#watchNote")).to_contain_text("3,200")
+        stored_target = page.evaluate(
+            "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
+        )
+        assert stored_target[0]["target"] == 3200
+
+        # Removing from Watchlist clears localStorage, and Undo restores it.
+        page.locator("#watch button.unwatch").first.click()
+        expect(page.locator("#watch")).to_contain_text("Nothing watched yet")
+        page.locator("#undoWatch").click()
+        expect(page.locator("#watch")).to_contain_text("Hades")
+
+        # Invalid JSON import is rejected; valid JSON import merges into localStorage.
+        page.locator("#watchImportFile").set_input_files(
+            {"name": "bad.json", "mimeType": "application/json", "buffer": b"{not-json"}
+        )
+        expect(page.locator("#watchNote")).to_contain_text("Import failed")
+
+        import_payload = json.dumps(
+            [{"game": "hades", "platform": "SWITCH", "target": 2500, "condition": "NEW", "shops": "INDIA"}]
+        ).encode("utf-8")
+        page.locator("#watchImportFile").set_input_files(
+            {"name": "watchlist.json", "mimeType": "application/json", "buffer": import_payload}
+        )
+        expect(page.locator("#watchNote")).to_contain_text("Imported 1 watched game")
+        stored_imported = page.evaluate(
+            "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
+        )
+        assert len(stored_imported) == 1
+        assert stored_imported[0]["target"] == 2500
+        assert stored_imported[0]["condition"] == "NEW"
+        assert stored_imported[0]["shops"] == "INDIA"
+
+        # Clean up via Remove.
+        page.locator("#watch button.unwatch").first.click()
+        expect(page.locator("#watch")).to_contain_text("Nothing watched yet")
+        stored_after = page.evaluate(
+            "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
+        )
+        assert stored_after == []
+
+        # Anonymous cloud mode must never call admin-only endpoints.
+        assert "/api/watchlist" not in audit.requested_paths
+        assert "/api/schedule" not in audit.requested_paths
 
         _assert_no_horizontal_overflow(page)
         audit.assert_clean()

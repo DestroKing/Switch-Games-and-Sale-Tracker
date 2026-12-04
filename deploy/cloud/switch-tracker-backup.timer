@@ -1,0 +1,9 @@
+[Unit]
+Description=switch-tracker daily off-server backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

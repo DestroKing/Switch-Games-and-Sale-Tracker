@@ -1,0 +1,20 @@
+[Unit]
+Description=switch-tracker scheduled collection
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tracker
+EnvironmentFile=/etc/switch-tracker/app.env
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/var/lib/switch-tracker
+Type=oneshot
+TimeoutStartSec=2h
+ExecStart=/opt/switch-tracker/.venv/bin/python -m switch_tracker collect-now
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/switch-tracker
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
