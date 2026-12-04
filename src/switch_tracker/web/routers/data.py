@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 
 from switch_tracker import selection, settings
-from switch_tracker.web import cache, queries
+from switch_tracker.web import cache, queries, rarity
 from switch_tracker.web.deps import get_conn
 from switch_tracker.web.guard import is_admin
 
@@ -176,3 +176,28 @@ def listings(
         q, platform, region, store, condition, shops, india_only, in_stock, game, sort, dir, limit, offset
     )
     return cache.cached_json(request, conn, "/api/listings", lambda: queries.listings(conn, listing_query))
+
+
+@router.get("/rarity")
+def rarity_radar(
+    request: Request,
+    conn: Conn,
+    tab: str = "buy_soon",
+    q: str = "",
+    platform: str = "",
+    sort: str = "scarce",
+    dir: str = "desc",
+    limit: int = Query(default=60, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> Response:
+    """Rarity Radar: scarce, pre-owned-only, restocked, and sold-out games in India."""
+    rarity_query = rarity.RarityQuery(
+        tab=tab,
+        search=q,
+        platform=platform,
+        sort=sort,
+        direction=dir,
+        limit=limit,
+        offset=offset,
+    )
+    return cache.cached_json(request, conn, "/api/rarity", lambda: rarity.rarity(conn, rarity_query))

@@ -388,6 +388,7 @@ _LISTING_IMAGE_URL = """(
       AND d.platform = page.platform
       AND d.image_url IS NOT NULL
       AND (d.image_url LIKE 'https://%' OR d.image_url LIKE 'http://%')
+      AND LOWER(d.image_url) NOT LIKE '%/in_badge.png'
     ORDER BY
       (COALESCE(dp.in_stock, 0) = 1 AND ds.enabled = 1) DESC,
       (d.condition = 'NEW') DESC,

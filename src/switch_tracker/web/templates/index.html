@@ -32,6 +32,10 @@
     </svg>
     <h1>SwitchDeals India</h1>
   </div>
+  <nav class="primary-nav" aria-label="Primary">
+    <a href="{{ base }}/" class="nav-link" aria-current="page">Deals</a>
+    <a href="{{ base }}/rarity" class="nav-link">Rarity Radar</a>
+  </nav>
   {% if admin %}
   <span class="status idle" id="runStatus">Idle</span>
   {% endif %}
@@ -226,6 +230,7 @@
       <button type="button" class="pill" data-pill="switch2" aria-pressed="false">Switch 2</button>
       <button type="button" class="pill" data-pill="new" aria-pressed="false">New only</button>
       <button type="button" class="pill" data-pill="stock" aria-pressed="false">In stock</button>
+      <a class="pill nav-pill" href="{{ base }}/rarity">Rarity Radar →</a>
     </div>
 
     <div id="list"></div>

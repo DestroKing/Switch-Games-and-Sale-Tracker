@@ -45,3 +45,20 @@ def index(request: Request, conn: Conn, launcher: Launcher) -> HTMLResponse:
             "data_dir": paths.data_dir(),
         },
     )
+
+
+@router.get("/rarity", response_class=HTMLResponse)
+def rarity_page(request: Request) -> HTMLResponse:
+    admin = is_admin(request)
+    cloud = settings.is_cloud()
+    base = "/admin" if (cloud and admin) else ""
+    return templates.TemplateResponse(
+        request,
+        "rarity.html",
+        {
+            "admin": admin,
+            "cloud": cloud,
+            "base": base,
+            "asset_version": resources.asset_version(),
+        },
+    )

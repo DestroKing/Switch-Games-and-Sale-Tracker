@@ -158,8 +158,9 @@ ACCESSORY = _patterns(
     r"\b(t[- ]?shirt|hoodie|mug|keychain|poster|figure|plush)\b",
     r"\bcontrollers?\b",
     r"\bcooling\s*pads?\b",
-    # nekavo and nistore, live: "Nintendo Switch 2 Camera".
+    # nekavo and nistore, live: "Nintendo Switch 2 Camera" and microSD Express cards.
     r"\bswitch\s*(2\s*)?camera\b",
+    r"\bmicro\s*sd\b",
     # HG World is fetched unscoped (stores.py), and its "PXN 2119 Pro Flight
     # Simulator Joystick ... Nintendo Switch" came through as a game. Not
     # "throttle" (Full Throttle) or "mouse" (Mickey Mouse): game titles. Not

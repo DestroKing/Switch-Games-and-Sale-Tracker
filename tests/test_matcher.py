@@ -568,6 +568,9 @@ class TestImprovedMatching:
         assert match_key("30-in-1 Game Collection: Volume 1") == match_key("30-in-1 Game Collection: Vol 1")
         assert match_key("Game Code in a Box") == match_key("Game Code in Box")
         assert match_key("Persona Day 1 Edition") == match_key("Persona Day One Edition")
+        assert match_key("NSW™, NSW2™ Pocket Monsters Let's Go! Eevee (Japan)") == match_key(
+            "Pokemon Let's Go Eevee - Switch"
+        )
 
     def test_confirmed_single_letter_roman_and_compound_collapses(self, conn) -> None:
         add(conn, 1, "a", "Persona 5 Royal")
@@ -587,6 +590,35 @@ class TestImprovedMatching:
         assert game_of(conn, 8) != game_of(conn, 9)
         keys = {r["canonical_title"] for r in conn.execute("SELECT canonical_title FROM game")}
         assert "xenoblade chronicles x" in keys
+
+    def test_promotes_hint_only_switch_listing_when_game_is_confirmed_switch2_exclusive(self, conn) -> None:
+        # 3 explicit Switch 2 listings + 1 hint-only SWITCH listing -> promoted to SWITCH2.
+        add(conn, 1, "a", "Fire Emblem: Fortune's Weave", platform="SWITCH")
+        add(conn, 2, "b", "Fire Emblem Fortunes Weave Nintendo Switch 2", platform="SWITCH2")
+        add(conn, 3, "b", "Fire Emblem: Fortune's Weave - Switch 2", platform="SWITCH2")
+        add(conn, 4, "b", "NSW2™ Fire Emblem: Fortune's Weave (US)", platform="SWITCH2")
+        # Cross-gen game with an explicit Switch 1 listing must NOT promote hint-only SWITCH listings.
+        add(conn, 5, "a", "Pokemon Legends: Z-A", platform="SWITCH")
+        add(conn, 6, "b", "Pokemon Legends: Z-A Nintendo Switch", platform="SWITCH")
+        add(conn, 7, "b", "Pokemon Legends: Z-A Nintendo Switch 2", platform="SWITCH2")
+        add(conn, 8, "b", "Pokemon Legends: Z-A - Switch 2", platform="SWITCH2")
+        add(conn, 9, "b", "NSW2™ Pokemon Legends: Z-A (US)", platform="SWITCH2")
+
+        matcher.rematch(conn)
+
+        assert game_of(conn, 1) == game_of(conn, 2) == game_of(conn, 3) == game_of(conn, 4)
+        assert conn.execute("SELECT platform FROM listing WHERE id = 1").fetchone()[0] == "SWITCH2"
+        assert game_of(conn, 5) == game_of(conn, 6)
+        assert conn.execute("SELECT platform FROM listing WHERE id = 5").fetchone()[0] == "SWITCH"
+
+    def test_rematch_unmatches_legacy_accessories_and_microsd_cards(self, conn) -> None:
+        add(conn, 1, "a", "Nintendo Switch 2 Camera", platform="SWITCH2")
+        add(conn, 2, "a", "microSD Express Card 256GB Samsung Nintendo Switch 2", platform="SWITCH2")
+        add(conn, 3, "a", "Card-en-Ciel Nintendo Switch", platform="SWITCH")
+        matcher.rematch(conn)
+        assert game_of(conn, 1) is None
+        assert game_of(conn, 2) is None
+        assert game_of(conn, 3) is not None
 
     def test_rematch_preserves_cover_url_from_merged_game_row(self, conn) -> None:
         add(conn, 1, "a", "Mario Kart World", platform="SWITCH2")
@@ -644,4 +676,38 @@ class TestImprovedMatching:
         assert covers == {
             "IN": "https://img.example/existing.jpg",
             "JP": "https://img.example/old.jpg",
+        }
+
+    def test_rematch_preserves_release_date_and_publisher_without_overwriting_existing(self, conn) -> None:
+        add(conn, 1, "a", "Mario Kart World", platform="SWITCH2", region="IN")
+        add(conn, 3, "a", "Mario Kart World", platform="SWITCH2", region="IN")
+        add(conn, 2, "b", "Mariokart World", platform="SWITCH2", region="JP")
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, release_date, publisher) "
+            "VALUES ('mario kart world', 'SWITCH2', 'IN', '2025-06-05', NULL)"
+        )
+        gid1 = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, release_date, publisher) "
+            "VALUES ('mariokart world', 'SWITCH2', 'JP', '2025-01-01', 'Nintendo')"
+        )
+        gid2 = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, release_date, publisher) "
+            "VALUES ('mario kart world', 'SWITCH2', 'JP', '   ', '')"
+        )
+        conn.execute("UPDATE listing SET game_id = ? WHERE id IN (1, 3)", (gid1,))
+        conn.execute("UPDATE listing SET game_id = ? WHERE id = 2", (gid2,))
+
+        matcher.rematch(conn)
+
+        meta = {
+            r["region"]: (r["release_date"], r["publisher"])
+            for r in conn.execute(
+                "SELECT region, release_date, publisher FROM game WHERE canonical_title = 'mario kart world'"
+            )
+        }
+        assert meta == {
+            "IN": ("2025-06-05", "Nintendo"),
+            "JP": ("2025-01-01", "Nintendo"),
         }

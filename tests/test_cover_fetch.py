@@ -383,3 +383,161 @@ class TestOgFetchHardening:
                 return non_html, bad_redir, good
 
         assert asyncio.run(_run()) == (None, None, "https://cdn.example/ok.jpg")
+
+
+class TestTitleDbMetadata:
+    def test_parse_release_date_formats_yyyymmdd_and_rejects_invalid_values(self) -> None:
+        assert cover_fetch.parse_release_date(20230512) == "2023-05-12"
+        assert cover_fetch.parse_release_date("20170303") == "2017-03-03"
+        assert cover_fetch.parse_release_date("2020-09-17") == "2020-09-17"
+        assert cover_fetch.parse_release_date(None) is None
+        assert cover_fetch.parse_release_date(True) is None
+        assert cover_fetch.parse_release_date(0) is None
+        assert cover_fetch.parse_release_date(20230230) is None
+        assert cover_fetch.parse_release_date("not-a-date") is None
+
+    def test_parse_titledb_metadata_extracts_cover_release_date_and_publisher(self) -> None:
+        raw = {
+            "01001": {
+                "name": "Hollow Knight",
+                "bannerUrl": "https://img.example/hk-banner.jpg",
+                "releaseDate": 20190612,
+                "publisher": "Team Cherry",
+            },
+            "01002": {
+                "name": "Hollow Knight",
+                "iconUrl": "https://img.example/hk-icon.jpg",
+                "releaseDate": 20180612,
+                "publisher": "Other Publisher",
+            },
+            "01003": {
+                "name": "Metadata Only Game",
+                "releaseDate": "20210501",
+                "publisher": "  Indie Pub  ",
+            },
+            "01004": {
+                "name": "Empty Entry",
+                "iconUrl": "ftp://bad.example/x.jpg",
+                "releaseDate": 99999999,
+                "publisher": "   ",
+            },
+        }
+        meta = cover_fetch.parse_titledb_metadata(raw)
+        assert meta[matcher.match_key("Hollow Knight")] == {
+            "cover_url": "https://img.example/hk-icon.jpg",
+            "release_date": "2018-06-12",
+            "publisher": "Team Cherry",
+        }
+        assert meta[matcher.match_key("Metadata Only Game")] == {
+            "release_date": "2021-05-01",
+            "publisher": "Indie Pub",
+        }
+        assert matcher.match_key("Empty Entry") not in meta
+
+    def test_metadata_cache_handles_legacy_str_and_rich_dict_formats(self, tmp_path: Path) -> None:
+        cache_path = tmp_path / "titledb_covers.json"
+        # Mixed legacy str entry + rich dict entry on disk.
+        cache_path.write_text(
+            json.dumps(
+                {
+                    "hades": "https://img.example/hades.jpg",
+                    "celeste": {
+                        "cover_url": "https://img.example/celeste.jpg",
+                        "release_date": "2018-01-25",
+                        "publisher": "Matt Makes Games",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def fail_transport(_request: httpx.Request) -> httpx.Response:
+            raise AssertionError("network should not be called when cache is fresh")
+
+        async def _run() -> tuple[dict[str, cover_fetch.TitleDbEntry], dict[str, str]]:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(fail_transport)) as client:
+                rich = await cover_fetch.load_or_fetch_metadata_index(cache_path, client, ttl_days=7)
+                legacy = await cover_fetch.load_or_fetch_index(cache_path, client, ttl_days=7)
+                return rich, legacy
+
+        rich, legacy = asyncio.run(_run())
+        assert rich == {
+            "hades": {"cover_url": "https://img.example/hades.jpg"},
+            "celeste": {
+                "cover_url": "https://img.example/celeste.jpg",
+                "release_date": "2018-01-25",
+                "publisher": "Matt Makes Games",
+            },
+        }
+        assert legacy == {
+            "hades": "https://img.example/hades.jpg",
+            "celeste": "https://img.example/celeste.jpg",
+        }
+
+    def test_backfill_titledb_metadata_populates_covered_games_skips_switch2_and_is_idempotent(
+        self, tmp_path: Path
+    ) -> None:
+        conn = _setup_db(tmp_path)
+        # 1. Switch 1 game that already has listing image_url -> still gets metadata backfilled.
+        _add_listing(
+            conn,
+            1,
+            "nistore",
+            "Hades",
+            "https://nistore.in/hades",
+            image_url="https://cdn.example/hades.jpg",
+        )
+        _add_listing(conn, 2, "amazon", "Hades (Asia)", "https://www.amazon.in/dp/1", region="ASIA_EN")
+        # 2. Switch 1 game with existing release_date -> preserves release_date, fills publisher only.
+        _add_listing(conn, 3, "nistore", "Celeste Deluxe Edition", "https://nistore.in/celeste")
+        # 3. Switch 2 game with same title -> must be skipped by TitleDB backfill.
+        _add_listing(
+            conn,
+            4,
+            "nistore",
+            "Hades",
+            "https://nistore.in/hades-sw2",
+            platform="SWITCH2",
+        )
+        matcher.rematch(conn)
+        conn.execute(
+            "UPDATE game SET cover_url = 'https://existing.example/celeste.jpg', "
+            "release_date = '2018-01-01' WHERE canonical_title = ?",
+            (matcher.match_key("Celeste Deluxe Edition"),),
+        )
+
+        # Legacy str-only index must be a safe no-op.
+        assert cover_fetch.backfill_titledb_metadata(conn, {"hades": "https://img.example/hades.jpg"}) == 0
+
+        rich_index: dict[str, cover_fetch.TitleDbEntry] = {
+            matcher.match_key("Hades"): {
+                "cover_url": "https://titledb.example/hades.jpg",
+                "release_date": "2020-09-17",
+                "publisher": "Supergiant Games",
+            },
+            matcher.match_key("Celeste"): {
+                "cover_url": "https://titledb.example/celeste.jpg",
+                "release_date": "2018-01-25",
+                "publisher": "Matt Makes Games",
+            },
+        }
+        updated = cover_fetch.backfill_titledb_metadata(conn, rich_index)
+        assert updated == 2
+
+        rows = {
+            (r["canonical_title"], r["platform"], r["region"]): (r["release_date"], r["publisher"])
+            for r in conn.execute(
+                "SELECT canonical_title, platform, region, release_date, publisher FROM game"
+            )
+        }
+        assert rows[(matcher.match_key("Hades"), "SWITCH", "IN")] == ("2020-09-17", "Supergiant Games")
+        assert rows[(matcher.match_key("Hades"), "SWITCH", "ASIA_EN")] == ("2020-09-17", "Supergiant Games")
+        assert rows[(matcher.match_key("Celeste Deluxe Edition"), "SWITCH", "IN")] == (
+            "2018-01-01",
+            "Matt Makes Games",
+        )
+        assert rows[(matcher.match_key("Hades"), "SWITCH2", "IN")] == (None, None)
+
+        # Idempotent on repeat run.
+        assert cover_fetch.backfill_titledb_metadata(conn, rich_index) == 0
+        conn.close()
