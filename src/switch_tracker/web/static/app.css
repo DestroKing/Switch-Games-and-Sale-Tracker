@@ -523,6 +523,7 @@ body[data-admin="false"] .site-footer { order: 5; }
 }
 .mobile-filters-toggle { display: none; }
 .mobile-sort { display: none; }
+#listingsSection.is-grid .mobile-sort { display: inline-block; font-size: var(--t-sm); }
 .toolbar-filters { display: contents; }
 .toolbar input[type="search"] { flex: 1 1 260px; min-width: 200px; }
 /* The "/" affordance. A hint, not a control -- pointer-events stay off so it

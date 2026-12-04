@@ -18,8 +18,8 @@ export const BLANK = {
   inStock: false,
   game: "",
   gameTitle: "",
-  sort: ADMIN ? "price" : "offers",
-  dir: ADMIN ? "asc" : "desc",
+  sort: "offers",
+  dir: "desc",
   offset: 0,
 };
 

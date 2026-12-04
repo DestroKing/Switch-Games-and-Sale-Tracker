@@ -184,7 +184,9 @@ function renderOffersTable(rows) {
       <td>
         <a class="name offer-link" href="${safeHref(r.url)}" target="_blank" rel="noopener">${esc(r.store)}<span class="ext-arrow" aria-hidden="true">↗</span></a>${importBadge(r.ships_from_abroad)}
       </td>
-      <td><span class="meta">${tags({ ...r, platform: "" }) || '<span class="muted">New · IN</span>'}</span></td>
+      <td><span class="meta">${tags({ ...r, platform: "" }) || '<span class="muted">New · IN</span>'}${
+        r.store === "Hobbyall" && r.region === "JP" ? ' <span class="muted">JP cover art</span>' : ""
+      }</span></td>
       <td class="num price">${inr(r.inr_price)}${
         r.native_currency && r.native_currency !== "INR"
           ? `<span class="price-note lowest">${esc(r.native_currency)} ${num(r.native_price)}</span>`

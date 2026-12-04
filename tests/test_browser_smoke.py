@@ -412,6 +412,23 @@ def test_dashboard_smoke_desktop(live_server: str, chromium_browser: Browser) ->
         audit = _NetworkAudit(live_server)
         audit.attach(page)
         _run_core_dashboard_flow(page, live_server, audit)
+
+        # In desktop Grid view, the sort dropdown appears and re-orders cards cleanly.
+        sort_select = page.locator("#mobileSort")
+        expect(sort_select).to_be_hidden()
+        page.locator('#layout button[data-v="grid"]').click()
+        expect(sort_select).to_be_visible()
+        first_card = page.locator("#list .games-grid .game-card-title").first
+        expect(first_card).to_contain_text("Zelda")
+        sort_select.select_option("price:asc")
+        expect(first_card).to_contain_text("Hades")
+        sort_select.select_option("price:desc")
+        expect(first_card).to_contain_text("Xenoblade")
+        page.locator('#layout button[data-v="table"]').click()
+        expect(sort_select).to_be_hidden()
+
+        _assert_no_horizontal_overflow(page)
+        audit.assert_clean()
     finally:
         context.close()
 
@@ -424,10 +441,14 @@ def test_dashboard_smoke_mobile(live_server: str, chromium_browser: Browser) -> 
         audit.attach(page)
         _run_core_dashboard_flow(page, live_server, audit)
 
-        # Mobile sort control is visible and re-orders the table cleanly.
+        # Mobile sort control is visible and defaults to Most stores (offers:desc), matching public mode.
         mobile_sort = page.locator("#mobileSort")
         expect(mobile_sort).to_be_visible()
+        expect(mobile_sort).to_have_value("offers:desc")
         first_title = page.locator("#list table.table-games tbody tr button.open-drawer").first
+        expect(first_title).to_contain_text("Zelda")
+
+        mobile_sort.select_option("price:asc")
         expect(first_title).to_contain_text("Hades")
 
         mobile_sort.select_option("price:desc")

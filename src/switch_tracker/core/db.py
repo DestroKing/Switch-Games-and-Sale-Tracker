@@ -215,6 +215,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if game_columns and "cover_url" not in game_columns:
         conn.execute("ALTER TABLE game ADD COLUMN cover_url TEXT")
 
+    # Hobbyall's Switch copies ship with JP cover art; older scrapes defaulted
+    # untagged Hobbyall listings to 'IN'. Reclassify them idempotently on open.
+    if (
+        columns
+        and conn.execute(
+            "SELECT 1 FROM listing WHERE store_id = 'hobbyall' AND region = 'IN' LIMIT 1"
+        ).fetchone()
+    ):
+        conn.execute("UPDATE listing SET region = 'JP' WHERE store_id = 'hobbyall' AND region = 'IN'")
+
 
 #: How many backups to keep. A week of daily collections; each is one
 #: compacted copy of the database, so the disk cost is ~7x the database.

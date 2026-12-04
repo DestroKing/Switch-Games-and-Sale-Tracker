@@ -21,9 +21,11 @@ STORES: tuple[StoreConfig, ...] = (
         currency="INR",
         tier=2,
         enabled=True,
+        default_region=Region.JP,
         note=(
             "Uses its public /api/products catalogue; adapter filters Switch and Switch 2 "
-            "games by API category/platform fields."
+            "games by API category/platform fields. All Switch copies carry JP cover art "
+            "and default to Region.JP."
         ),
     ),
     # ---- Tier 2: dedicated retailers. The real catalogue lives here. ----
