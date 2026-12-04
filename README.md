@@ -1,211 +1,125 @@
-# switch-tracker
+# Switch Games and Sale Tracker
 
-Local price tracker for Nintendo Switch / Switch 2 **physical cartridges**
-across Indian retailers, plus Play-Asia for import comparison. Python +
-FastAPI + SQLite, with Playwright for the stores that publish no product feed.
-Runs entirely on your own machine — nothing is uploaded anywhere.
+Price, stock, and historical-low tracker for Nintendo Switch and Switch 2 **physical cartridges** across Indian retailers and international import stores. Runs locally as a zero-config desktop/CLI dashboard or in the cloud as a public read-only web app backed by SQLite, FastAPI, and isolated scraper worker processes.
 
-Everything is driven from one dashboard. There is no menu and nothing you have
-to hand-edit (the one optional file is for fixing how games are grouped).
+**[Live Demo → switch-deals.duckdns.org](https://switch-deals.duckdns.org/)**
 
----
-
-## Getting started (Windows)
-
-1. Put this folder somewhere sensible — **not inside OneDrive**. The sync
-   client locks the database mid-write and can corrupt it. `C:\switch-tracker\`
-   is fine. (The app warns you if it detects this.)
-2. Right-click `START.bat` → **Properties** → tick **Unblock** → OK.
-   Windows blocks scripts that came from another machine.
-3. Double-click **`START.bat`**.
-
-The first run installs everything — Python, the packages, and a browser engine
-— which takes 10–20 minutes and about 1 GB of downloads. Every run after that
-goes straight to the dashboard.
-
-Nothing needs administrator rights. It all installs into your own user folder.
-
-**macOS / Linux:** `uv sync && uv run playwright install chromium && uv run python -m switch_tracker`
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Tests](https://github.com/DestroKing/Switch-Games-and-Sale-Tracker/actions/workflows/tests.yml/badge.svg)](https://github.com/DestroKing/Switch-Games-and-Sale-Tracker/actions/workflows/tests.yml)
+[![CI Platforms](https://img.shields.io/badge/CI-Linux%20x64%20%2B%20ARM64-2ea44f?logo=githubactions&logoColor=white)](.github/workflows/tests.yml)
+[![Ruff](https://img.shields.io/badge/lint%20%26%20format-ruff-D7FF64?logo=ruff&logoColor=black)](pyproject.toml)
+[![mypy](https://img.shields.io/badge/type%20check-mypy%20strict-blue)](pyproject.toml)
+[![Playwright](https://img.shields.io/badge/browser%20tests-Playwright-45ba4b?logo=playwright&logoColor=white)](tests/test_browser_smoke.py)
 
 ---
 
-## The dashboard
+## Key Features
 
-Opens at `http://127.0.0.1:4173`, reachable only from this machine.
-
-| Button | What it does |
-|---|---|
-| **Collect prices** | Fetches current prices from every enabled store and appends them to the history |
-| **Fetch covers** | Downloads missing game box-art thumbnails without re-scraping prices |
-| **Collect specific stores…** | Tick any number of stores and collect only those — useful for testing one shop without waiting for all 35 enabled stores (36 configured). Disabled stores can be picked too; naming a store overrides its disabled state |
-
-Each button starts a separate background process and returns immediately. Live
-progress streams into the console panel underneath.
-
-**Collecting is something you ask for.** The app collects by itself exactly
-once — the first time you open it with an empty database — so there is something
-to look at. After that, opening the dashboard never starts a run; press
-**Collect prices** when you want fresh prices.
-
-**You can close the tab.** The work is happening in another process, so
-closing, refreshing, or even restarting the app does not stop a collection —
-reopening picks the progress back up where it left off.
-
-Below the buttons:
-
-- **Watchlist** — games you starred, their best price right now, and the price
-  you said you would pay. A game whose cheapest *in-stock* offer is at or below
-  your target is marked **at target**, counted in the tab title, and (if you
-  allow it) announced with a desktop notification while the dashboard is open.
-- **Collector** — one tile per store from the last run: how many listings it
-  found, and *why* if it found none. A store silently returning zero is the
-  failure that otherwise hides for weeks.
-- **Moved since last run** — price changes of more than 1%, once there are two
-  runs to compare. When many listings in the same currency move by the same
-  amount on the same day, that is flagged as the rupee moving rather than a sale.
-- **Games** — one row per game across every store: its cheapest copy you can
-  buy, where, and how many shops carry it. **▸** opens every offer for that game,
-  and **▸** on an offer shows its price history. **☆ Watch** adds it to the
-  watchlist. Switch to **Every listing** for the raw per-shop rows. Search and
-  filter by console, store, region, condition and stock in either view. Sorting
-  runs in the database across every row, not just the ones on screen —
-  "cheapest first" over a loaded page is a different, wrong answer.
+- **35 enabled retailers (36 configured):** Tracks Indian physical cartridge shops alongside international import stores (**Play-Asia**, **PNP Games**, **VideoGamesPlus**) across 4 adapter families (16 Playwright browser stores, 12 WooCommerce, 6 Shopify, 1 Hobbyall).
+- **Cross-store title matching & accessory filtering:** Normalizes title, region, and edition noise (`matches.local.json` overrides supported without re-scraping) while filtering out consoles, Joy-Cons, cases, amiibo, digital codes, and other-console games.
+- **Game Detail Drawer & multi-store price history:** Opens an accessible `<dialog>` drawer with a zero-dependency vanilla SVG multi-store price chart, all-time low tracking, and per-store offer comparison (stock status, condition, region, and import indicators).
+- **Browser-local Watchlist (Public) & Target Alerts (Local):** Public visitors save watched games and target prices in `localStorage` with **Export / Import JSON** portability; local and admin mode persists to `watchlist.local.json` with tab-title hit counts and Windows notifications.
+- **Today's Best Drops spotlight & FX-aware Movers:** Surfaces top in-stock price drops since the previous run and flags synchronized currency shifts (`fx_suspect`) across non-INR stores so exchange-rate moves are not mistaken for retailer sales.
+- **Mobile-first, WCAG 2.2 AA interface:** Built with semantic HTML, native ES modules, and vanilla CSS featuring keyboard shortcuts (`/` to search, skip-to-listings link), responsive card layouts, and zero frontend build steps.
+- **Automated 6h cloud scraping + GPG-encrypted OCI backups at ₹0/month:** Runs on a single Oracle Always Free ARM64 VM (`systemd` timers every 6 hours in `Asia/Kolkata`, Caddy TLS, and AES-256 GPG-encrypted `VACUUM INTO` snapshots pushed to an OCI write-only PAR).
 
 ---
 
-## Collecting every day without pressing anything
+## Architecture
 
-```bat
-START.bat schedule --at 07:30     :: collect at 07:30 every day (Windows Task Scheduler)
-START.bat schedule --off          :: stop
+```mermaid
+flowchart LR
+    Pub["Public Browser\n(Read-Only + LocalStorage)"] -->|HTTPS| Caddy
+    Adm["Admin Browser\n(/admin/ Basic Auth)"] -->|HTTPS| Caddy
+
+    Caddy["Caddy Proxy\n(TLS, Strict CSP, X-Tracker-Admin)"] --> App
+
+    subgraph Web["Web Process (No Playwright Import)"]
+        App["FastAPI + CloudGuard\n(Host/Origin/Admin Boundary)"] --> Cache["Run-Keyed ReadCache\n(Weak ETags + 304)"]
+        Cache --> DB
+    end
+
+    DB[("SQLite (WAL)\n+ Durable run_event")]
+    Workers["Isolated Worker Subprocesses\n(collect, covers, fx, probe, inspect)"] -->|Write Prices & Events| DB
+    App -.->|Spawns & Reaps| Workers
+
+    Workers --> S["Shopify Adapter"]
+    Workers --> W["WooCommerce Adapter"]
+    Workers --> H["Hobbyall Adapter"]
+    Workers --> P["Playwright Chrome\n(Stealth + Profiles)"]
 ```
 
-With the standalone app, use `switch-tracker.exe schedule --at 07:30`. It is a
-windowless app, so it prints nothing on screen; the confirmation goes to
-`windowed.log` in your data folder, and the task appears in Task Scheduler as
-"switch-tracker daily collection". The
-scheduled run goes through the same one-run-at-a-time guard as the button, so
-it can never collide with a collection you started by hand. If the PC is off at
-that time, it runs as soon as the PC is next on -- unless a collection has
-already succeeded since that day's scheduled time. When a watched game hits your target during a scheduled
-run, Windows shows a notification even with no dashboard open (once per new
-hit). The dashboard's Collector section shows whether the daily collection is
-set up and when it runs next.
+---
 
-## When two shops' copies of one game show as two rows
+## Engineering Highlights
 
-Games are grouped by a normalised title, and the grouping errs on the side of
-keeping things apart: two different games merged into one would be far worse
-than one game split in two. When it splits something it should not, create
-`matches.local.json` in your data folder:
-
-```json
-{ "Zelda: Tears of the Kingdom": "The Legend of Zelda: Tears of the Kingdom" }
-```
-
-Paste titles exactly as the dashboard shows them, then run
-`START.bat match` (or `switch-tracker.exe match`) to regroup — it takes seconds
-and never re-scrapes.
+- **Strict process-isolation boundary:** The FastAPI dashboard never imports `playwright` or `switch_tracker.adapters` — enforced mechanically in a fresh subprocess by [`tests/test_import_boundary.py`](tests/test_import_boundary.py). Heavy scraping, FX refreshes, cover enrichment, and interactive selector inspection run in isolated worker subprocesses tracked via `run`, `run_store`, and durable `run_event` SSE streams.
+- **O(1) SQLite query design & bare-column `MIN()` invariant:** [`queries.py`](src/switch_tracker/web/queries.py) avoids superlinear window-function scans over growing history by resolving each listing's latest observation with an indexed `ORDER BY captured_at DESC, id DESC LIMIT 1` seek, and relies on SQLite's documented single-`MIN()` bare-column rule to resolve each game's cheapest buyable offer, store, and URL in one pass with server-side filtering, sorting, and pagination.
+- **Fail-closed security & cache isolation:** Pure ASGI [`CloudGuard`](src/switch_tracker/web/guard.py) (and `LocalOnly` in local mode) validates `Host`, `Origin`, and `Sec-Fetch-Site` before routing or compression, verifies `X-Tracker-Admin` via `hmac.compare_digest`, blocks non-public routes with `404`, isolates `/api/health` diagnostic details from public [`ReadCache`](src/switch_tracker/web/cache.py) keys (`private:` prefix), and pairs with `iptables` egress rules blocking cloud metadata (`169.254.0.0/16`) and private networks for the `tracker` service user.
+- **Zero-bundler ES modules under strict CSP:** Jinja-rendered HTML, native `<script type="module">` modules, and inline vanilla SVG charts run cleanly under Caddy's strict `Content-Security-Policy` (`default-src 'self'`), backed by `RevalidatingStaticFiles` (`Cache-Control: no-cache` ETag checks) so static ES submodule imports never skew across upgrades.
+- **1,002 automated tests on x64 & ARM64 CI:** GitHub Actions verifies the full `pytest` suite — including deterministic Playwright Chromium desktop and mobile UI smoke tests in [`tests/test_browser_smoke.py`](tests/test_browser_smoke.py) — alongside `ruff` lint/format checks and strict `mypy` on both `ubuntu-latest` and `ubuntu-24.04-arm`.
 
 ---
 
-## Fixing a store that returns nothing
+## Tech Stack
 
-Some stores have no product feed, so the app reads their pages the way a
-browser does. When one changes its layout, it starts returning nothing.
-
-Run `START.bat inspect <store_id>` (or `switch-tracker.exe inspect <store_id>`)
-to open that store's page in a real browser window. **Alt+click** the product
-card, then its title, price, and link, in that order. Each click is scored
-against the real page and saved straight to your settings — there is nothing to
-copy or paste.
-
-Plain clicks still work normally, so you can dismiss cookie banners first.
-
-To find out *why* a store fails, see [`docs/troubleshooting.md`](docs/troubleshooting.md).
+| Layer | Technology | Why |
+|---|---|---|
+| **Web & API** | Python 3.12, FastAPI, Jinja2, Uvicorn | Typed async/sync endpoints, server-rendered shell, SSE-safe GZip + ASGI request guards |
+| **Frontend** | Vanilla ES Modules, CSS, SVG | Zero bundler/node toolchain, strict-CSP safe, accessible `<dialog>` drawer & responsive layout |
+| **Storage & Cache** | SQLite (`WAL`), Run-Keyed `ReadCache` | Zero-ops single-file persistence, concurrent reads during writes, O(1) versioned ETag/`304` caching |
+| **Scraping Workers** | `httpx`, Playwright + `playwright-stealth` | Fast JSON feed adapters (Shopify/WooCommerce/Hobbyall) + stealth Chromium for JS/bot-walled stores |
+| **Cloud & Ops** | Caddy, `systemd`, `iptables`, GPG, OCI | Automatic HTTPS + Basic Auth, 6h timers, egress firewalling, and encrypted `VACUUM INTO` backups |
+| **Tooling & QA** | `uv`, `pytest` (`xdist`), Playwright, `ruff`, `mypy` | Reproducible envs, 1,002 parallel tests, real-browser desktop/mobile smoke checks, strict typing |
 
 ---
 
-## Where your data lives
+## Quick Start
 
-Everything writable is under `%LOCALAPPDATA%\switch-tracker\`:
+### Local Setup
 
-| File | What |
-|---|---|
-| `tracker.db` | The price history. This is the valuable one |
-| `backups/` | A copy of `tracker.db` after every collection, newest 7 kept. To restore, close the app and copy one over `tracker.db` |
-| `settings.json` | Dashboard settings (`port`, `collect_on_launch`, `headful`) |
-| `stores.local.json` | Per-store overrides (`kind`, `enabled`, `note`) |
-| `profiles.local.json` | Selectors saved by `inspect` |
-| `watchlist.local.json` | Your watched games and targets — survives deleting the database |
-| `matches.local.json` | Your title aliases for grouping games (optional, you create it) |
-| `titledb_covers.json` | Cached Nintendo TitleDB box-art lookup data |
-| `windowed.log` | Stdout/stderr log for the windowless standalone executable |
-| `diagnostics/` | Page dumps from stores that returned nothing |
-
-Set `TRACKER_DATA_DIR` to put them somewhere else.
-
-The database is plain SQLite — open it with any SQLite tool.
-
----
-
-## Building the standalone app
-
-`BUILD-EXE.bat` produces `dist\switch-tracker\`, which runs on a PC with no
-Python and no internet. Copy the **whole folder**; the browser engine lives
-inside it. It is around 900 MB.
-
-Then run `switch-tracker.exe` from inside that folder.
-
-To confirm a build works, see [`docs/troubleshooting.md`](docs/troubleshooting.md) §4.
-
-The app is unsigned, so Windows SmartScreen will warn on first run.
-
----
-
-## What it does and does not cover
-
-It tracks what the configured stores actually sell, not every game in
-existence. Not built yet:
-
-- **Detected deals.** The watchlist alerts on a target *you* set. Spotting a
-  game that is unusually cheap compared with its own history, without being
-  asked, is not built — the price history and the currency-move check are the
-  groundwork for it.
-- **No email or phone alerts.** Notifications appear on Windows (while the
-  dashboard is open or during scheduled runs). Email or phone alerts would mean
-  sending data to an outside service, which this app deliberately does not do.
-
-Scope is games only. Consoles, Joy-Cons, cases, amiibo, eShop codes, Online
-memberships and repair services are filtered out, as are games for other
-consoles — even on stores that file them all under one category.
-
----
-
-## Development
+**Prerequisites:** Python 3.12+ and [`uv`](https://docs.astral.sh/uv/) (on Windows, `START.bat` bootstraps `uv`, Python, dependencies, and Chromium automatically).
 
 ```bash
-uv sync                              # dependencies
-uv run pytest                        # full test suite, in parallel on every core
-uv run ruff check src tests scripts  # lint
-uv run mypy                          # types (strict)
-uv run python -m switch_tracker spike   # packaging self-check
+# 1. Install dependencies (including dev/test tools)
+uv sync --all-groups
+
+# 2. Install Playwright Chromium for browser-backed stores
+uv run playwright install chromium
+
+# 3. Launch the dashboard at http://127.0.0.1:4173
+uv run python -m switch_tracker
 ```
 
-For Linux VM cloud deployment (systemd + Caddy), see [`deploy/cloud/README.md`](deploy/cloud/README.md).
+> **Windows:** Unblock and double-click `START.bat` (keep the folder outside OneDrive so sync locking never touches SQLite). You can also schedule daily runs (`START.bat schedule --at 07:30`), regroup aliases (`START.bat match`), repair changed store selectors (`START.bat inspect <store_id>`), or package a standalone folder with `BUILD-EXE.bat`.
 
-Checking that the stores, the collected data and a build really work — every
-command, and what to do when something fails — is in
-**[`docs/troubleshooting.md`](docs/troubleshooting.md)**.
+### Testing & Quality Checks
 
-Design documents are in `docs/`:
+```bash
+uv run pytest                        # 1,002 tests in parallel (includes Playwright UI smoke suite)
+uv run ruff check .                  # Lint checks
+uv run ruff format --check src tests # Formatting check
+uv run mypy                          # Strict type checking
+```
 
-- **`walkthrough.md`** — start here. What runs and where every file lives, the tech
-  stack and why, one collection run step by step, how each feature works, an FAQ, and
-  a glossary.
-- **`troubleshooting.md`** — validating the stores, the collected data and a
-  build, and a table of symptoms with their fixes.
-- `python-rewrite-plan.md` — the original spec
-- `python-rewrite-hld.md` — architecture, and the options that lost
-- `python-rewrite-lld.md` — the build plan
+### Cloud Deployment & Deep-Dive Docs
 
+- **[`deploy/cloud/README.md`](deploy/cloud/README.md)** — Production single-VM Linux runbook (`systemd`, Caddy, `CloudGuard`, `iptables` egress rules, OCI encrypted backups, and quarterly restore drills).
+- **[`docs/walkthrough.md`](docs/walkthrough.md)** — Full architecture and codebase walkthrough.
+- **[`docs/troubleshooting.md`](docs/troubleshooting.md)** — Store validation, scraper diagnostics, and selector recovery guide.
+
+---
+
+## Data Directory & Privacy
+
+Runtime state lives outside the repository under `%LOCALAPPDATA%\switch-tracker\` on Windows or `$XDG_DATA_HOME/switch-tracker` (`~/.local/share/switch-tracker`) on Linux/macOS (override anytime with `TRACKER_DATA_DIR`).
+
+| Path | Purpose |
+|---|---|
+| `tracker.db` | SQLite (`WAL`) database storing games, listings, `price_point` history, runs, and FX rates |
+| `*.local.json` | Optional local overrides (`stores.local.json`, `profiles.local.json`, `matches.local.json`, `watchlist.local.json`) |
+| `settings.json` | Local dashboard settings (`port`, `collect_on_launch`, `headful`) |
+| `titledb_covers.json` | Cached Nintendo TitleDB box-art metadata used during cover enrichment |
+| `backups/` & `diagnostics/` | Rolling `VACUUM INTO` database backups (newest 7 kept locally) and zero-result scrape page dumps |
+
+**Privacy note:** The public dashboard performs **zero user tracking** and stores **zero server-side PII**. Public watchlists stay strictly inside each visitor's own browser (`localStorage` with JSON export/import), and Caddy serves `X-Robots-Tag: noindex, nofollow`.
