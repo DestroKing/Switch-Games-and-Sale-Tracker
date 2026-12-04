@@ -204,6 +204,21 @@ class TestLowestEver:
         kirby = queries.games(shelf, queries.ListingQuery(q="kirby"))["rows"][0]
         assert (kirby["best_price"], kirby["at_lowest"]) == (5499, True)
 
+    def test_at_lowest_requires_actual_price_drop_not_flat_history(self, conn) -> None:
+        """A price that never moved across runs is flat, not a new low."""
+        d1, d2 = _days_ago(2), _days_ago(1)
+        add_listing(conn, 1, "nistore", "Flat Quest")
+        add_price(conn, 1, 1, 3000, at=d1)
+        add_price(conn, 1, 2, 3000, at=d2)
+        add_listing(conn, 2, "nistore", "Dropped Quest")
+        add_price(conn, 2, 1, 4000, at=d1)
+        add_price(conn, 2, 2, 3000, at=d2)
+        matcher.rematch(conn)
+
+        by_game = {r["game"]: r for r in queries.games(conn, queries.ListingQuery())["rows"]}
+        assert by_game["flat quest"]["at_lowest"] is False
+        assert by_game["dropped quest"]["at_lowest"] is True
+
     def test_respects_the_condition_being_viewed(self, shelf) -> None:
         add_listing(shelf, 7, "amazon", "Kirby Air Riders - Used", platform="SWITCH2", condition="PRE_OWNED")
         add_price(shelf, 7, 1, 2999, at=_days_ago(1))

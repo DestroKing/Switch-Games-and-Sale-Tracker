@@ -202,10 +202,27 @@ export function paintWatch() {
     }
   }
 
+  const watchSection = $("watchSection");
+  const exportBtn = $("watchExport");
+  const localNotice = $("watchLocalNotice");
+
   if (!watched.length) {
-    $("watch").innerHTML = `<div class="empty compact"><b>Nothing watched yet</b>
-      Press ☆ Watch on a game below, then set the price you would pay.</div>`;
+    if (!ADMIN) {
+      if (watchSection) watchSection.classList.add("is-compact-empty");
+      if (exportBtn) exportBtn.hidden = true;
+      if (localNotice) localNotice.textContent = "Watchlist (0) — Star any game to track prices locally";
+      $("watch").innerHTML = "";
+    } else {
+      $("watch").innerHTML = `<div class="empty compact"><b>Nothing watched yet</b>
+        Press ☆ Watch on a game below, then set the price you would pay.</div>`;
+    }
     return;
+  }
+
+  if (!ADMIN) {
+    if (watchSection) watchSection.classList.remove("is-compact-empty");
+    if (exportBtn) exportBtn.hidden = false;
+    if (localNotice) localNotice.textContent = "Saved in this browser only — export/import JSON to move devices.";
   }
 
   const deals = watched.filter((w) => w.hit || w.best?.at_lowest);

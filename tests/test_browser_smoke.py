@@ -298,6 +298,12 @@ def _run_core_dashboard_flow(page: Page, base_url: str, audit: _NetworkAudit) ->
     expect(page.locator("#watch")).to_contain_text("Zelda")
     _assert_no_horizontal_overflow(page)
 
+    # Expand the mobile filter drawer on narrow viewports so secondary filters are clickable.
+    mobile_toggle = page.locator("#mobileFiltersToggle")
+    if mobile_toggle.is_visible():
+        mobile_toggle.click()
+        expect(mobile_toggle).to_have_attribute("aria-expanded", "true")
+
     # Every listing view renders all 4 listings.
     page.locator('#view button[data-v="listings"]').click()
     listing_rows = page.locator("#list table.table-listings tbody tr")
@@ -318,6 +324,8 @@ def _run_core_dashboard_flow(page: Page, base_url: str, audit: _NetworkAudit) ->
     expect(game_rows.first).to_contain_text("Zelda")
 
     page.reload(wait_until="networkidle")
+    if mobile_toggle.is_visible():
+        mobile_toggle.click()
     expect(page.locator('#shops button[data-v="INDIA"]')).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#q")).to_have_value("zelda")
     expect(page.locator("#list table.table-games tbody tr")).to_have_count(1)
@@ -395,24 +403,53 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
 
         page.goto(cloud_live_server, wait_until="networkidle")
 
-        # Admin controls must not be rendered in anonymous cloud mode.
+        # Admin controls, Collector, and run status must not be rendered in anonymous cloud mode.
         expect(page.locator('[data-action="collect"]')).to_have_count(0)
         expect(page.locator('[data-action="covers"]')).to_have_count(0)
+        expect(page.locator("#collectorHead")).to_have_count(0)
+        expect(page.locator("#runStatus")).to_have_count(0)
+        expect(page.locator("#stats a.stat")).to_have_count(3)
 
-        # Browser-local notice and Export/Import buttons are visible.
+        # Games + Search sit above the fold, ahead of Movers.
+        expect(page.locator("#q")).to_be_visible()
+        listings_y, movers_y = page.evaluate(
+            "() => [document.getElementById('listingsSection').getBoundingClientRect().top, "
+            "document.getElementById('moversSection').getBoundingClientRect().top]"
+        )
+        assert listings_y < movers_y, f"Expected Games above Movers, got {listings_y} vs {movers_y}"
+        assert listings_y < 600, f"Expected Games section above the fold, got y={listings_y}"
+
+        # Default public sort is Most stores (offers:desc), so multi-store Zelda leads.
+        expect(page.locator("#mobileSort")).to_have_value("offers:desc")
+        first_game = page.locator("#list table.table-games tbody tr button.open-drawer").first
+        expect(first_game).to_contain_text("Zelda")
+
+        # Mobile filter drawer starts collapsed and toggles cleanly.
+        filters_toggle = page.locator("#mobileFiltersToggle")
+        filters_drawer = page.locator("#toolbarFilters")
+        expect(filters_toggle).to_be_visible()
+        expect(filters_toggle).to_have_attribute("aria-expanded", "false")
+        expect(filters_drawer).to_be_hidden()
+        filters_toggle.click()
+        expect(filters_toggle).to_have_attribute("aria-expanded", "true")
+        expect(filters_drawer).to_be_visible()
+        filters_toggle.click()
+        expect(filters_toggle).to_have_attribute("aria-expanded", "false")
+        expect(filters_drawer).to_be_hidden()
+
+        # Compact Watchlist bar when empty: Import visible, Export hidden, no empty box.
         expect(page.locator("#watchLocalBar")).to_be_visible()
         expect(page.locator("#watchLocalBar")).to_contain_text(
-            "Saved in this browser only — export/import JSON to move devices."
+            "Watchlist (0) — Star any game to track prices locally"
         )
-        expect(page.locator("#watchExport")).to_be_visible()
+        expect(page.locator("#watchExport")).to_be_hidden()
         expect(page.locator("#watchImport")).to_be_visible()
 
         # Games load and Watchlist starts empty (never reads server watchlist.local.json).
         expect(page.locator("#list table.table-games tbody tr")).to_have_count(3)
-        expect(page.locator("#watch")).to_contain_text("Nothing watched yet")
         _assert_no_horizontal_overflow(page)
 
-        # Clicking Watch on Hades adds it to localStorage and renders it in Watchlist.
+        # Clicking Watch on Hades adds it to localStorage, expands Watchlist, and shows Export.
         hades_row = page.locator("#list table.table-games tbody tr", has_text="Hades")
         hades_watch = hades_row.locator("button.watch")
         expect(hades_watch).to_contain_text("☆ Watch")
@@ -420,6 +457,10 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
 
         expect(hades_watch).to_contain_text("★ Watching")
         expect(page.locator("#watch")).to_contain_text("Hades")
+        expect(page.locator("#watchExport")).to_be_visible()
+        expect(page.locator("#watchLocalBar")).to_contain_text(
+            "Saved in this browser only — export/import JSON to move devices."
+        )
         stored = page.evaluate(
             "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
         )
@@ -430,6 +471,7 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
         # Persists across a full reload.
         page.reload(wait_until="networkidle")
         expect(page.locator("#watch")).to_contain_text("Hades")
+        expect(page.locator("#watchExport")).to_be_visible()
         expect(
             page.locator("#list table.table-games tbody tr", has_text="Hades").locator("button.watch")
         ).to_contain_text("★ Watching")
@@ -445,11 +487,13 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
         )
         assert stored_target[0]["target"] == 3200
 
-        # Removing from Watchlist clears localStorage, and Undo restores it.
+        # Removing from Watchlist clears localStorage & hides Export, and Undo restores it.
         page.locator("#watch button.unwatch").first.click()
-        expect(page.locator("#watch")).to_contain_text("Nothing watched yet")
+        expect(page.locator("#watchExport")).to_be_hidden()
+        expect(page.locator("#watchLocalBar")).to_contain_text("Watchlist (0)")
         page.locator("#undoWatch").click()
         expect(page.locator("#watch")).to_contain_text("Hades")
+        expect(page.locator("#watchExport")).to_be_visible()
 
         # Invalid JSON import is rejected; valid JSON import merges into localStorage.
         page.locator("#watchImportFile").set_input_files(
@@ -474,7 +518,8 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
 
         # Clean up via Remove.
         page.locator("#watch button.unwatch").first.click()
-        expect(page.locator("#watch")).to_contain_text("Nothing watched yet")
+        expect(page.locator("#watchExport")).to_be_hidden()
+        expect(page.locator("#watchLocalBar")).to_contain_text("Watchlist (0)")
         stored_after = page.evaluate(
             "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
         )

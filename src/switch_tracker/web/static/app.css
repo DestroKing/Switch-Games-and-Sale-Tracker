@@ -259,8 +259,8 @@ input[type="checkbox"] {
   border-bottom: 1px solid var(--line-strong);
 }
 .topbar h1 {
-  font-size: var(--t-md); font-weight: 600; margin: 0;
-  letter-spacing: -0.01em; white-space: nowrap;
+  font-size: var(--t-lg); font-weight: 700; margin: 0;
+  letter-spacing: -0.02em; white-space: nowrap;
 }
 /* A 3px accent rule rather than a logo. It is the only purely decorative mark
    in the interface, and it earns its place by anchoring the title block. */
@@ -274,8 +274,17 @@ input[type="checkbox"] {
 
 .wrap { max-width: 1600px; margin: 0 auto; padding: var(--s4) var(--s5) var(--s6); }
 
-/* Section headers: a label, not a headline. Huge headings waste the vertical
-   space this interface needs for rows. */
+body[data-admin="false"] main.wrap {
+  display: flex;
+  flex-direction: column;
+}
+body[data-admin="false"] .stats { order: 1; margin-bottom: var(--s3); }
+body[data-admin="false"] #watchSection { order: 2; margin-top: 0; }
+body[data-admin="false"] #listingsSection { order: 3; margin-top: var(--s4); }
+body[data-admin="false"] #moversSection { order: 4; margin-top: var(--s5); }
+body[data-admin="false"] .site-footer { order: 5; }
+
+/* Section headers: clear sentence-case anchors without shouting. */
 .section { margin-top: var(--s5); }
 .section:first-child { margin-top: 0; }
 .section-head {
@@ -284,8 +293,7 @@ input[type="checkbox"] {
   border-bottom: 1px solid var(--line);
 }
 .section-head h2 {
-  font-size: var(--t-label); text-transform: uppercase; letter-spacing: 0.09em;
-  color: var(--ink-2); margin: 0; font-weight: 600;
+  font-size: var(--t-md); color: var(--ink); margin: 0; font-weight: 600;
   scroll-margin-top: calc(var(--topbar-h) + var(--s3));
 }
 .section-head .sub { color: var(--ink-3); font-size: var(--t-sm); }
@@ -480,7 +488,9 @@ input[type="checkbox"] {
   display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center;
   margin-bottom: var(--s3);
 }
+.mobile-filters-toggle { display: none; }
 .mobile-sort { display: none; }
+.toolbar-filters { display: contents; }
 .toolbar input[type="search"] { flex: 1 1 260px; min-width: 200px; }
 /* The "/" affordance. A hint, not a control -- pointer-events stay off so it
    never intercepts a click aimed at the field behind it. */
@@ -526,7 +536,7 @@ input[type="checkbox"] {
   border-radius: var(--r-md); box-shadow: var(--shadow-pop); padding: var(--s2);
 }
 .filter-group .pop .check { display: flex; width: 100%; }
-.filter-group .pop footer {
+.filter-group .pop .pop-footer {
   border-top: 1px solid var(--line); margin-top: var(--s2); padding-top: var(--s2);
 }
 
@@ -753,7 +763,20 @@ td.price .lowest { color: var(--ink-3); }
 }
 .watch-local-notice { flex: 1 1 220px; min-width: 0; }
 .watch-local-actions { display: flex; flex-wrap: wrap; gap: var(--s2); flex: none; }
-.watch-local-actions button { padding: var(--s1) var(--s2); font-size: var(--t-sm); }
+.watch-local-actions button { padding: var(--s1) var(--s2); font-size: var(--t-sm); min-height: 32px; }
+.watch-local-actions button[hidden] { display: none; }
+#watchSection.is-compact-empty .section-head {
+  margin-bottom: 0; padding-bottom: 0; border-bottom: 0;
+}
+#watchSection.is-compact-empty #watchHead,
+#watchSection.is-compact-empty #watchSub {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+#watchSection.is-compact-empty .watch-note:not(:empty) {
+  display: block; margin-bottom: var(--s2);
+}
+#watchSection.is-compact-empty .watch-local-bar { margin-bottom: 0; }
 
 /* A watched game's name opens its offers: still read as the name, so the
    underline is the only thing that says it can be clicked. */
@@ -770,6 +793,7 @@ button.watch[aria-pressed="true"] { color: var(--warn); }
 .empty.compact { padding: var(--s4); }
 
 .movers-toolbar { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); font-size: var(--t-sm); color: var(--ink-2); }
+#movers .name { display: inline-block; padding: 3px 0; }
 
 /* =================================================== box-art & game title */
 
@@ -909,6 +933,14 @@ dialog.game-drawer::backdrop {
   background: var(--surface); overflow-x: auto;
 }
 .drawer-offers td, .drawer-offers th.plain { padding: var(--s2) var(--s3); }
+.drawer-offers .offer-link {
+  display: inline-flex; align-items: center; gap: var(--s1);
+}
+.drawer-offers .ext-arrow {
+  color: var(--ink-3); font-size: var(--t-sm); line-height: 1;
+  transition: color var(--dur) var(--ease);
+}
+.drawer-offers .offer-link:hover .ext-arrow { color: var(--info); }
 
 /* ============================================================ site footer */
 
@@ -956,7 +988,26 @@ dialog.game-drawer::backdrop {
   .actionbar .spacer { flex-basis: 100%; height: 0; }
   .actionbar .divider { display: none; }
 }
+@media (max-width: 720px), (pointer: coarse) {
+  .searchwrap kbd { display: none; }
+  .searchwrap input { padding-right: var(--s3); }
+}
 @media (max-width: 720px) {
+  /* WCAG 2.5.8 touch target sizing on narrow viewports. */
+  button:not(.linkish), .seg button, .filter-group > summary, .check,
+  .mobile-sort, .toolbar input[type="search"] { min-height: 40px; }
+  .chip button { min-height: 28px; min-width: 28px; }
+
+  /* Compact two-row mobile toolbar: Row 1 = Search, Row 2 = Filters + Sort. */
+  .searchwrap { flex: 1 0 100%; }
+  .mobile-filters-toggle {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  }
+  .toolbar-filters {
+    display: none; flex-basis: 100%; flex-wrap: wrap; gap: var(--s2); align-items: center;
+  }
+  .toolbar-filters.is-open { display: flex; }
+
   /* Stack Watchlist rows into compact cards so Title + Best Price + Store are
      immediately readable at 390px without horizontal scrolling. */
   #watch .tablewrap { overflow-x: visible; }
@@ -1018,6 +1069,10 @@ dialog.game-drawer::backdrop {
     gap: var(--s2); padding: var(--s3); align-items: start;
     border-bottom: 1px solid var(--line);
   }
+  #list > .tablewrap > table.table-games > tbody > tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #list > .tablewrap > table.table-games td.expand-cell { display: none; }
   #list > .tablewrap > table > tbody > tr:last-child { border-bottom: 0; }
   #list > .tablewrap > table > tbody > tr > td {
     display: block; border-bottom: 0; padding: 0; min-width: 0;
@@ -1026,12 +1081,18 @@ dialog.game-drawer::backdrop {
   #list > .tablewrap > table > tbody > tr.detail { display: block; padding: var(--s2) var(--s3); }
   #list > .tablewrap > table > tbody > tr.detail > td { overflow-x: auto; }
   #list .title-cell { min-width: 0; }
-  #list .game-expand, #list .listing-expand { grid-column: 1; grid-row: 1; width: auto; }
-  #list .game-title, #list .listing-title { grid-column: 2; grid-row: 1; min-width: 0; }
-  #list .game-price, #list .listing-price { grid-column: 3; grid-row: 1; text-align: right; white-space: nowrap; }
+  #list .open-drawer {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  #list .listing-expand { grid-column: 1; grid-row: 1; width: auto; }
+  #list .listing-title { grid-column: 2; grid-row: 1; min-width: 0; }
+  #list .listing-price { grid-column: 3; grid-row: 1; text-align: right; white-space: nowrap; }
+  #list .game-title { grid-column: 1; grid-row: 1; min-width: 0; }
+  #list .game-price { grid-column: 2; grid-row: 1; text-align: right; white-space: nowrap; }
   #list .game-where { grid-column: 1 / -1; grid-row: 2; font-size: var(--t-sm); }
-  #list .game-offers { grid-column: 1 / 3; grid-row: 3; text-align: left; font-size: var(--t-sm); color: var(--ink-2); align-self: center; }
-  #list .game-watch { grid-column: 3; grid-row: 3; justify-self: end; align-self: center; }
+  #list .game-offers { grid-column: 1; grid-row: 3; text-align: left; font-size: var(--t-sm); color: var(--ink-2); align-self: center; }
+  #list .game-watch { grid-column: 2; grid-row: 3; justify-self: end; align-self: center; }
   #list .listing-store { grid-column: 1 / 3; grid-row: 2; font-size: var(--t-sm); color: var(--ink-2); }
   #list .listing-change { grid-column: 3; grid-row: 2; text-align: right; white-space: nowrap; }
   #list .listing-native { grid-column: 1 / -1; grid-row: 3; text-align: left; font-size: var(--t-label); }
@@ -1040,7 +1101,7 @@ dialog.game-drawer::backdrop {
   #list > .tablewrap > table > tbody > tr.is-deal td:first-child { box-shadow: none; }
 
   dialog.game-drawer { width: 100vw; border-left: 0; }
-  .mobile-sort { display: inline-block; font-size: var(--t-sm); max-width: 100%; }
+  .mobile-sort { display: inline-block; font-size: var(--t-sm); flex: 1 1 auto; min-width: 0; max-width: 100%; }
 }
 @media (max-width: 560px) {
   .strip { grid-template-columns: 1fr; }

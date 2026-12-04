@@ -182,7 +182,7 @@ function renderOffersTable(rows) {
     </tr></thead>
     <tbody>${rows.map((r) => `<tr>
       <td>
-        <a class="name" href="${safeHref(r.url)}" target="_blank" rel="noopener">${esc(r.store)}</a>${importBadge(r.ships_from_abroad)}
+        <a class="name offer-link" href="${safeHref(r.url)}" target="_blank" rel="noopener">${esc(r.store)}<span class="ext-arrow" aria-hidden="true">↗</span></a>${importBadge(r.ships_from_abroad)}
       </td>
       <td><span class="meta">${tags({ ...r, platform: "" }) || '<span class="muted">New · IN</span>'}</span></td>
       <td class="num price">${inr(r.inr_price)}${

@@ -57,6 +57,20 @@ export function paintChips() {
   $("chips").innerHTML = chips.length
     ? chips.join("") + `<button type="button" class="linkish" id="clearAll">Clear all</button>`
     : "";
+  syncMobileFiltersToggle();
+}
+
+export function syncMobileFiltersToggle() {
+  const btn = $("mobileFiltersToggle");
+  if (!btn) return;
+  const count =
+    (state.platform ? 1 : 0) +
+    (state.condition ? 1 : 0) +
+    (state.shops ? 1 : 0) +
+    (state.inStock ? 1 : 0) +
+    state.store.length +
+    state.region.length;
+  btn.textContent = count ? `Filters (${count})` : "Filters";
 }
 
 /** The filters the facet counts on screen were computed under; search()
@@ -216,10 +230,10 @@ function countLine(shown, total, games) {
 
 const MOBILE_SORT_OPTIONS = {
   games: [
+    { value: "offers:desc", label: "Sort: Most stores" },
     { value: "price:asc", label: "Sort: Price low → high" },
     { value: "price:desc", label: "Sort: Price high → low" },
     { value: "title:asc", label: "Sort: Title A–Z" },
-    { value: "offers:desc", label: "Sort: Most offers" },
   ],
   listings: [
     { value: "price:asc", label: "Sort: Price low → high" },
@@ -412,6 +426,10 @@ export function rerun() {
 
 export function clearFilters() {
   Object.assign(state, BLANK, { region: [], store: [] });
+  if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
+    state.sort = "price";
+    state.dir = "asc";
+  }
   $("q").value = "";
   $("stock").checked = false;
   clearFilter("store");
@@ -458,6 +476,15 @@ export function showGame(game, platform, title) {
 
 export function initCatalog() {
   syncMobileSort();
+  syncMobileFiltersToggle();
+  const filtersToggle = $("mobileFiltersToggle");
+  const filtersDrawer = $("toolbarFilters");
+  if (filtersToggle && filtersDrawer) {
+    filtersToggle.addEventListener("click", () => {
+      const open = filtersDrawer.classList.toggle("is-open");
+      filtersToggle.setAttribute("aria-expanded", String(open));
+    });
+  }
   // Delegated, and bound ONCE at load.
   for (const [containerId, key] of [["storeBoxes", "store"], ["regionBoxes", "region"]]) {
     $(containerId).addEventListener("change", () => {
