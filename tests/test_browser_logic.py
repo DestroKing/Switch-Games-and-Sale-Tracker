@@ -162,8 +162,8 @@ class TestProfiles:
     #: others for itself.
     PAGE_MECHANIC_OPT_INS: ClassVar[dict[str, set[str]]] = {
         "wait_until": {"playasia"},
-        "scroll_passes": {"playasia", "gamepookie"},
-        "scroll_settle_ms": {"playasia", "gamepookie"},
+        "scroll_passes": {"playasia", "gamepookie", "playhq"},
+        "scroll_settle_ms": {"playasia", "gamepookie", "playhq"},
         "reject_url_parts": {"playasia"},
         "require_digit_in_url": {"playasia"},
     }

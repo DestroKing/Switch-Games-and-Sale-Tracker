@@ -424,3 +424,50 @@ class TestBrowserProviderGate:
     def test_the_default_path_is_unchanged(self) -> None:
         stores = [store("shop1"), replace(store("parked", AdapterKind.BROWSER), enabled=False)]
         assert self._needs_browser(stores, ()) is False
+
+
+class TestListingImageBackfill:
+    """Re-scraping an existing listing fills a missing image_url without wiping an existing one."""
+
+    async def test_backfills_missing_image_url_on_sku_conflict_and_preserves_when_none(self, conn) -> None:
+        item_no_img = replace(listing("z1"), image_url=None)
+        await service(conn, {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((item_no_img,)))}).run(
+            [store("s1")]
+        )
+        assert conn.execute("SELECT image_url FROM listing WHERE sku='z1'").fetchone()["image_url"] is None
+
+        item_with_img = replace(listing("z1"), image_url="https://cdn.example/zelda.jpg")
+        await service(
+            conn, {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((item_with_img,)))}
+        ).run([store("s1")])
+        assert (
+            conn.execute("SELECT image_url FROM listing WHERE sku='z1'").fetchone()["image_url"]
+            == "https://cdn.example/zelda.jpg"
+        )
+
+        # A subsequent run returning None must NOT wipe the saved image_url.
+        await service(conn, {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((item_no_img,)))}).run(
+            [store("s1")]
+        )
+        assert (
+            conn.execute("SELECT image_url FROM listing WHERE sku='z1'").fetchone()["image_url"]
+            == "https://cdn.example/zelda.jpg"
+        )
+
+    async def test_backfills_missing_image_url_on_url_fallback_sku_rename(self, conn) -> None:
+        item_v1 = replace(listing("old-sku"), url="https://s1.example/zelda", image_url=None)
+        await service(conn, {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((item_v1,)))}).run(
+            [store("s1")]
+        )
+
+        item_v2 = replace(
+            listing("new-sku"),
+            url="https://s1.example/zelda",
+            image_url="https://cdn.example/zelda-v2.jpg",
+        )
+        await service(conn, {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((item_v2,)))}).run(
+            [store("s1")]
+        )
+        row = conn.execute("SELECT sku, image_url FROM listing").fetchone()
+        assert row["sku"] == "new-sku"
+        assert row["image_url"] == "https://cdn.example/zelda-v2.jpg"
