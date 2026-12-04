@@ -271,19 +271,25 @@ class TestCloudConfigFailClosed:
 
 
 class TestDashboardHtmlModes:
-    """C3 HTML contract across local, anonymous cloud, and admin cloud views."""
+    """C3/R10 HTML contract across local, anonymous cloud, and admin cloud views."""
 
-    def test_anonymous_cloud_hides_admin_controls_and_watchlist(self, client: TestClient) -> None:
+    def test_anonymous_cloud_hides_admin_controls_and_shows_local_watchlist(self, client: TestClient) -> None:
         body = client.get("/").text
         assert "data-admin='false'" in body
         assert 'data-base=""' in body
         assert "data-active-run='null'" in body
         assert "data-action=" not in body
-        assert 'aria-labelledby="watchHead" hidden' in body
+        assert 'aria-labelledby="watchHead" hidden' not in body
+        assert 'aria-labelledby="watchHead">' in body
+        assert 'id="watchLocalBar"' in body
+        assert 'id="watchExport"' in body
+        assert 'id="watchImport"' in body
         assert 'href="/static/app.css?v=' in body
         assert 'src="/static/js/main.js?v=' in body
         assert 'href="/admin/' not in body
         assert "window.ACTIVE_RUN" not in body
+        assert "<script>" not in body
+        assert "style=" not in body
 
     def test_admin_cloud_prefixes_assets_and_shows_controls(self, client: TestClient) -> None:
         body = client.get("/", headers={"X-Tracker-Admin": ADMIN_TOKEN}).text
@@ -292,6 +298,7 @@ class TestDashboardHtmlModes:
         assert 'data-action="collect"' in body
         assert 'data-action="covers"' in body
         assert 'aria-labelledby="watchHead" hidden' not in body
+        assert 'id="watchLocalBar"' not in body
         assert 'href="/admin/static/app.css?v=' in body
         assert 'src="/admin/static/js/main.js?v=' in body
 

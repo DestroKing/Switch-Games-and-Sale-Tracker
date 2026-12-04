@@ -51,7 +51,7 @@ export const GAME_COLS = [
   },
   { key: null, label: "Where" },
   { key: "offers", label: "Offers", sortable: true, num: true, hint: "Listings across every store" },
-  ...(ADMIN ? [{ key: null, label: "Watch", hideLabel: true }] : []),
+  { key: null, label: "Watch", hideLabel: true },
 ];
 
 export const COLS = [

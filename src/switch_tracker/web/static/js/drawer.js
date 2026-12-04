@@ -2,7 +2,6 @@ import {
   $, esc, safeHref, safeImg, num, inr, fmtDate, skeleton, importBadge, tags, gameThumb,
 } from "./dom.js";
 import { api } from "./api.js";
-import { ADMIN } from "./state.js";
 import { watchedKeys, watchKey, watchButton, saveWatch, dropWatch, syncWatchButtons } from "./watchlist.js";
 
 const SERIES_COLORS = [
@@ -216,7 +215,7 @@ export async function openDrawer({
   currentGame = { game, platform, title };
   returnFocusEl = triggerEl || document.activeElement;
 
-  const watching = ADMIN && watchedKeys().has(watchKey(game, platform));
+  const watching = watchedKeys().has(watchKey(game, platform));
   const platformTag = platform === "SWITCH2"
     ? '<span class="tag sw2">Switch 2</span>'
     : '<span class="tag">Switch</span>';
@@ -240,7 +239,7 @@ export async function openDrawer({
         </div>
         <div class="drawer-price-row">${priceSummary}</div>
         <div class="drawer-actions">
-          ${ADMIN ? watchButton(game, platform, watching) : ""}
+          ${watchButton(game, platform, watching)}
           <button type="button" class="quiet" id="drawerFilterTable">Filter in table</button>
         </div>
       </div>
@@ -320,7 +319,7 @@ export function initDrawer({ onFilterInTable }) {
   // Watch toggle inside drawer.
   dialog.addEventListener("click", async (e) => {
     const button = e.target.closest("button.watch");
-    if (!button || !ADMIN) return;
+    if (!button) return;
     const { game, platform } = button.dataset;
     if ("Notification" in window && Notification.permission === "default") {
       Notification.requestPermission();

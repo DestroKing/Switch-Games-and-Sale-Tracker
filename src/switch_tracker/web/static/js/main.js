@@ -68,7 +68,7 @@ async function boot() {
 
   if (ADMIN) loadSchedule(); // not awaited: an OS query, and nothing below depends on it
   // Watchlist before the table: the table's ☆ buttons are painted from it.
-  await Promise.all([ADMIN ? loadWatch() : null, loadFacets()]);
+  await Promise.all([loadWatch(), loadFacets()]);
   await search();
 }
 

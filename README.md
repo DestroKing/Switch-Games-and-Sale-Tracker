@@ -36,19 +36,16 @@ Opens at `http://127.0.0.1:4173`, reachable only from this machine.
 | Button | What it does |
 |---|---|
 | **Collect prices** | Fetches current prices from every enabled store and appends them to the history |
-| **Check stores** | Detects what each store's website actually runs on and corrects the config itself |
-| **Update exchange rate** | Refreshes the USD→INR rate from the ECB |
-| **Fix a broken store** | Opens a store in a real browser window so you can click on the parts it failed to read |
-| **Reset corrections** | Undoes everything "Check stores" wrote |
-| **Collect specific stores…** | Tick any number of stores and collect only those — useful for testing one shop without waiting for all twenty-four. Disabled stores can be picked too; naming a store overrides its disabled state |
+| **Fetch covers** | Downloads missing game box-art thumbnails without re-scraping prices |
+| **Collect specific stores…** | Tick any number of stores and collect only those — useful for testing one shop without waiting for all 35 enabled stores (36 configured). Disabled stores can be picked too; naming a store overrides its disabled state |
 
 Each button starts a separate background process and returns immediately. Live
 progress streams into the console panel underneath.
 
 **Collecting is something you ask for.** The app collects by itself exactly
-once — the first time you open it with an empty database and the stores already
-checked — so there is something to look at. After that, opening the dashboard
-never starts a run; press **Collect prices** when you want fresh prices.
+once — the first time you open it with an empty database — so there is something
+to look at. After that, opening the dashboard never starts a run; press
+**Collect prices** when you want fresh prices.
 
 **You can close the tab.** The work is happening in another process, so
 closing, refreshing, or even restarting the app does not stop a collection —
@@ -117,10 +114,11 @@ and never re-scrapes.
 Some stores have no product feed, so the app reads their pages the way a
 browser does. When one changes its layout, it starts returning nothing.
 
-Pick it from the **Fix a broken store** dropdown. A real browser window opens
-on that store's page. **Alt+click** the product card, then its title, price,
-and link, in that order. Each click is scored against the real page and saved
-straight to your settings — there is nothing to copy or paste.
+Run `START.bat inspect <store_id>` (or `switch-tracker.exe inspect <store_id>`)
+to open that store's page in a real browser window. **Alt+click** the product
+card, then its title, price, and link, in that order. Each click is scored
+against the real page and saved straight to your settings — there is nothing to
+copy or paste.
 
 Plain clicks still work normally, so you can dismiss cookie banners first.
 
@@ -136,10 +134,13 @@ Everything writable is under `%LOCALAPPDATA%\switch-tracker\`:
 |---|---|
 | `tracker.db` | The price history. This is the valuable one |
 | `backups/` | A copy of `tracker.db` after every collection, newest 7 kept. To restore, close the app and copy one over `tracker.db` |
-| `stores.local.json` | Corrections written by "Check stores" |
-| `profiles.local.json` | Selectors saved by "Fix a broken store" |
+| `settings.json` | Dashboard settings (`port`, `collect_on_launch`, `headful`) |
+| `stores.local.json` | Per-store overrides (`kind`, `enabled`, `note`) |
+| `profiles.local.json` | Selectors saved by `inspect` |
 | `watchlist.local.json` | Your watched games and targets — survives deleting the database |
 | `matches.local.json` | Your title aliases for grouping games (optional, you create it) |
+| `titledb_covers.json` | Cached Nintendo TitleDB box-art lookup data |
+| `windowed.log` | Stdout/stderr log for the windowless standalone executable |
 | `diagnostics/` | Page dumps from stores that returned nothing |
 
 Set `TRACKER_DATA_DIR` to put them somewhere else.
@@ -156,7 +157,7 @@ inside it. It is around 900 MB.
 
 Then run `switch-tracker.exe` from inside that folder.
 
-To confirm a build works, double-click `CHECK.bat` ([`docs/troubleshooting.md`](docs/troubleshooting.md) §4).
+To confirm a build works, see [`docs/troubleshooting.md`](docs/troubleshooting.md) §4.
 
 The app is unsigned, so Windows SmartScreen will warn on first run.
 
@@ -171,9 +172,9 @@ existence. Not built yet:
   game that is unusually cheap compared with its own history, without being
   asked, is not built — the price history and the currency-move check are the
   groundwork for it.
-- **Alerts with no dashboard open.** Notifications appear while a dashboard tab
-  is open. Email or phone alerts would mean sending data to an outside service,
-  which this app deliberately does not do.
+- **No email or phone alerts.** Notifications appear on Windows (while the
+  dashboard is open or during scheduled runs). Email or phone alerts would mean
+  sending data to an outside service, which this app deliberately does not do.
 
 Scope is games only. Consoles, Joy-Cons, cases, amiibo, eShop codes, Online
 memberships and repair services are filtered out, as are games for other
@@ -185,11 +186,13 @@ consoles — even on stores that file them all under one category.
 
 ```bash
 uv sync                              # dependencies
-uv run pytest                        # 704 tests, in parallel on every core
+uv run pytest                        # full test suite, in parallel on every core
 uv run ruff check src tests scripts  # lint
 uv run mypy                          # types (strict)
 uv run python -m switch_tracker spike   # packaging self-check
 ```
+
+For Linux VM cloud deployment (systemd + Caddy), see [`deploy/cloud/README.md`](deploy/cloud/README.md).
 
 Checking that the stores, the collected data and a build really work — every
 command, and what to do when something fails — is in

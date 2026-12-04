@@ -87,7 +87,7 @@
 
   <!-- Above the collector on purpose: "has anything I want got cheap?" is the
        question most visits are for, and a hit is worth more than a health tile. -->
-  <section class="section" aria-labelledby="watchHead"{% if not admin %} hidden{% endif %}>
+  <section class="section" aria-labelledby="watchHead">
     <div class="section-head">
       <h2 id="watchHead">Watchlist</h2>
       <span class="sub" id="watchSub"></span>
@@ -96,6 +96,16 @@
            count beside it. -->
       <span class="watch-note" id="watchNote" role="status" aria-live="polite"></span>
     </div>
+    {% if not admin %}
+    <div class="watch-local-bar" id="watchLocalBar">
+      <span class="watch-local-notice">Saved in this browser only — export/import JSON to move devices.</span>
+      <div class="watch-local-actions">
+        <button type="button" id="watchExport">Export JSON</button>
+        <button type="button" id="watchImport">Import JSON</button>
+        <input type="file" id="watchImportFile" accept="application/json" hidden>
+      </div>
+    </div>
+    {% endif %}
     <div id="watch"></div>
   </section>
 
