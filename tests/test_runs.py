@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from switch_tracker.core import db
-from switch_tracker.web.runs import PidLock, RunAlreadyActive, RunLauncher
+from switch_tracker.web.runs import PidLock, RunAlreadyActive, RunLauncher, _default_spawn, _process_alive
 
 
 @pytest.fixture
@@ -162,3 +164,54 @@ class TestPidLock:
     def test_knows_its_holder_is_gone(self, lock: PidLock) -> None:
         lock.write_pid(999_999)
         assert lock.holder_alive() is False
+
+    def test_reads_empty_lock_file_as_none(self, lock: PidLock) -> None:
+        """An empty lock file must still read as no holder on every platform."""
+        lock.path.write_text("", encoding="utf-8")
+        assert lock.read_pid() is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX liveness")
+class TestPosixLiveness:
+    def test_reaps_finished_child_process(self) -> None:
+        pid = _default_spawn([sys.executable, "-c", "pass"])
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if not _process_alive(pid):
+                break
+            time.sleep(0.05)
+        assert _process_alive(pid) is False
+
+    def test_reap_stale_closes_run_when_spawned_child_exits(
+        self, conn: sqlite3.Connection, lock: PidLock
+    ) -> None:
+        runs = RunLauncher(conn, lock, spawn=lambda _cmd: _default_spawn([sys.executable, "-c", "pass"]))
+        handle = runs.start("collect")
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if not runs.worker_alive():
+                break
+            time.sleep(0.05)
+
+        runs.reap_stale()
+        row = conn.execute("SELECT finished_at FROM run WHERE id = ?", (handle.run_id,)).fetchone()
+        assert row["finished_at"] is not None
+        event = conn.execute(
+            "SELECT detail FROM run_event WHERE run_id = ? ORDER BY seq DESC LIMIT 1",
+            (handle.run_id,),
+        ).fetchone()
+        assert event is not None and "interrupted" in (event["detail"] or "").lower()
+
+    def test_rejects_reused_pid_with_mismatched_start_time(self, lock: PidLock) -> None:
+        lock.path.write_text(f"{os.getpid()} 1", encoding="utf-8")
+        assert lock.holder_alive() is False
+
+    def test_write_pid_round_trips_with_start_time(self, lock: PidLock) -> None:
+        lock.write_pid(os.getpid())
+        assert lock.read_pid() == os.getpid()
+        assert lock.holder_alive() is True
+
+    def test_bare_pid_lock_still_reports_alive(self, lock: PidLock) -> None:
+        lock.path.write_text(str(os.getpid()), encoding="utf-8")
+        assert lock.holder_alive() is True

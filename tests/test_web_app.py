@@ -92,7 +92,7 @@ class TestDashboardPage:
         """
         body = client.get("/").text
         assert "/static/js/main.js" in body
-        assert "cdn." not in body and "unpkg" not in body and "://" not in body.split("<body>")[0]
+        assert "cdn." not in body and "unpkg" not in body and "://" not in body.split("<body")[0]
         assert client.get("/static/js/main.js").status_code == 200
 
 

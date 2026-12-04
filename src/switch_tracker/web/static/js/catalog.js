@@ -2,7 +2,7 @@ import {
   $, esc, safeHref, num, inr, fmtDate, skeleton, importBadge, tags, priceCell, gameThumb,
 } from "./dom.js";
 import { api } from "./api.js";
-import { state, BLANK, shared, COLS, colsFor, filterParams, pageParams, queryString } from "./state.js";
+import { ADMIN, state, BLANK, shared, COLS, colsFor, filterParams, pageParams, queryString } from "./state.js";
 import { watchedKeys, watchKey, watchButton, saveWatch, dropWatch, syncWatchButtons } from "./watchlist.js";
 import { openDrawer } from "./drawer.js";
 
@@ -173,7 +173,7 @@ const offersLabel = (g) => {
 };
 
 function gameRowHtml(g) {
-  const watching = watchedKeys().has(watchKey(g.game, g.platform));
+  const watching = ADMIN && watchedKeys().has(watchKey(g.game, g.platform));
   const best = {
     platform: g.platform,
     region: g.best_region,
@@ -197,7 +197,7 @@ function gameRowHtml(g) {
       <td class="game-where"><a href="${safeHref(g.best_url)}" target="_blank" rel="noopener">${esc(g.best_store)}</a>` +
       `${importBadge(g.ships_from_abroad)}<span class="meta">${tags({ ...best, platform: "" })}</span></td>
       <td class="num game-offers">${offersLabel(g)}</td>
-      <td class="game-watch">${watchButton(g.game, g.platform, watching)}</td>
+      ${ADMIN ? `<td class="game-watch">${watchButton(g.game, g.platform, watching)}</td>` : ""}
     </tr>`;
 }
 
@@ -487,6 +487,7 @@ export function initCatalog() {
 
     const watchBtn = e.target.closest("button.watch");
     if (watchBtn) {
+      if (!ADMIN) return;
       const { game, platform } = watchBtn.dataset;
       // Asked here, on a click, because browsers only grant it from a user gesture.
       if ("Notification" in window && Notification.permission === "default") {

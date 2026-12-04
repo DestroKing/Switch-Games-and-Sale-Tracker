@@ -33,13 +33,40 @@ call with nothing but a dict of headers.
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import Mapping
 
+from fastapi import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from switch_tracker.web.errors import problem
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+PUBLIC_GET = frozenset(
+    {
+        "/",
+        "/api/summary",
+        "/api/health",
+        "/api/movers",
+        "/api/facets",
+        "/api/games",
+        "/api/listings",
+        "/api/history",
+        "/api/game-history",
+    }
+)
+
+
+def _is_public(method: str, path: str) -> bool:
+    if method.upper() not in ("GET", "HEAD"):
+        return False
+    if path in PUBLIC_GET:
+        return True
+    return path.startswith("/static/") and ".." not in path
+
+
+def is_admin(request: Request) -> bool:
+    return bool(request.scope.get("state", {}).get("admin", False))
 
 
 def allowed_hosts(port: int) -> frozenset[str]:
@@ -52,7 +79,7 @@ def allowed_hosts(port: int) -> frozenset[str]:
     return frozenset(hosts)
 
 
-def check(method: str, headers: Mapping[str, str], hosts: frozenset[str]) -> str | None:
+def check(method: str, headers: Mapping[str, str], hosts: frozenset[str], scheme: str = "http") -> str | None:
     """Why this request must be refused, or None if it may proceed.
 
     ``headers`` keys are lower-case, as ASGI delivers them.
@@ -62,7 +89,7 @@ def check(method: str, headers: Mapping[str, str], hosts: frozenset[str]) -> str
         return "This dashboard only answers to its own address."
     if method.upper() in SAFE_METHODS:
         return None
-    if headers.get("origin", "").strip().lower() != f"http://{host}":
+    if headers.get("origin", "").strip().lower() != f"{scheme}://{host}":
         return "Changes can only be made from the dashboard page itself."
     fetch_site = headers.get("sec-fetch-site")
     if fetch_site is not None and fetch_site.strip().lower() != "same-origin":
@@ -92,4 +119,31 @@ class LocalOnly:
         if reason is not None:
             await problem(403, reason)(scope, receive, send)
             return
+        scope.setdefault("state", {})["admin"] = True
+        await self._app(scope, receive, send)
+
+
+class CloudGuard:
+    """Fail-closed public/admin boundary for cloud deployments."""
+
+    def __init__(self, app: ASGIApp, host: str, token: str) -> None:
+        self._app = app
+        self._hosts = frozenset({host})
+        self._token_bytes = token.encode("utf-8")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        reason = check(scope["method"], headers, self._hosts, scheme="https")
+        if reason is not None:
+            await problem(403, reason)(scope, receive, send)
+            return
+        provided = headers.get("x-tracker-admin", "").encode("latin-1")
+        admin = hmac.compare_digest(provided, self._token_bytes)
+        if not admin and not _is_public(scope["method"], scope.get("path", "")):
+            await problem(404, "Not found")(scope, receive, send)
+            return
+        scope.setdefault("state", {})["admin"] = admin
         await self._app(scope, receive, send)

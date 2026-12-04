@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from switch_tracker import paths, resources
+from switch_tracker import paths, resources, settings
 from switch_tracker.config import overrides
 from switch_tracker.web.deps import get_conn, get_launcher
+from switch_tracker.web.guard import is_admin
 from switch_tracker.web.runs import RunLauncher
 
 router = APIRouter(tags=["pages"])
@@ -23,12 +24,18 @@ Launcher = Annotated[RunLauncher, Depends(get_launcher)]
 
 @router.get("/", response_class=HTMLResponse)
 def index(request: Request, conn: Conn, launcher: Launcher) -> HTMLResponse:
-    stores = overrides.active_stores()
+    admin = is_admin(request)
+    cloud = settings.is_cloud()
+    base = "/admin" if (cloud and admin) else ""
+    stores = overrides.active_stores() if admin else ()
     return templates.TemplateResponse(
         request,
         "index.html",
         {
-            "active_run": launcher.active(),
+            "admin": admin,
+            "cloud": cloud,
+            "base": base,
+            "active_run": launcher.active() if admin else None,
             # Every store, DISABLED ONES INCLUDED: naming a store overrides its
             # enabled flag, and a store probe has just disabled is exactly the
             # one worth running in isolation.

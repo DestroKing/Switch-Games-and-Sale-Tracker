@@ -244,3 +244,59 @@ class TestStatus:
     def test_a_missing_task_reads_as_not_registered(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(schedule, "_schtasks", lambda *a: subprocess.CompletedProcess(a, 1, "", "ERROR"))
         assert schedule.status() == {"supported": True, "registered": False}
+
+
+class TestCloudStatus:
+    @pytest.fixture
+    def cloud_dir(self, data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.setenv("TRACKER_MODE", "cloud")
+        monkeypatch.setenv("TRACKER_PUBLIC_HOST", "prices.example.org")
+        monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "0123456789abcdefghijklmnopqrstuvwxyzABCD")
+        return data_dir
+
+    @staticmethod
+    def _record_collection(finished: datetime) -> None:
+        conn = db.connect()
+        try:
+            db.ensure_schema(conn)
+            run_id = conn.execute(
+                "INSERT INTO run (started_at, finished_at) VALUES ('x', ?)", (finished.isoformat(),)
+            ).lastrowid
+            conn.execute("INSERT OR IGNORE INTO store VALUES ('s','S','u','SHOPIFY','INR',2,1)")
+            conn.execute("INSERT INTO run_store (run_id, store_id, status) VALUES (?, 's', 'ok')", (run_id,))
+        finally:
+            conn.close()
+
+    def test_collection_recent_not_overdue(self, cloud_dir: Path) -> None:
+        finished = datetime.now(UTC) - timedelta(hours=1)
+        self._record_collection(finished)
+        st = schedule.status()
+        assert st["supported"] is True
+        assert st["registered"] is True
+        assert st["kind"] == "timer"
+        assert st["every_hours"] == schedule.CLOUD_EVERY_HOURS
+        assert st["last_success"] == finished.isoformat()
+        assert st["overdue"] is False
+
+    def test_collection_14h_ago_is_overdue(self, cloud_dir: Path) -> None:
+        self._record_collection(datetime.now(UTC) - timedelta(hours=14))
+        assert schedule.status()["overdue"] is True
+
+    def test_no_collection_yet_is_overdue(self, cloud_dir: Path) -> None:
+        st = schedule.status()
+        assert st["last_success"] is None
+        assert st["overdue"] is True
+
+    def test_missing_backup_marker_is_overdue(self, cloud_dir: Path) -> None:
+        assert schedule.status()["backup_overdue"] is True
+
+    def test_fresh_backup_marker_is_not_overdue(self, cloud_dir: Path) -> None:
+        (cloud_dir / schedule.OFFSITE_MARKER).write_text("ok", encoding="utf-8")
+        assert schedule.status()["backup_overdue"] is False
+
+    def test_stale_backup_marker_40h_ago_is_overdue(self, cloud_dir: Path) -> None:
+        marker = cloud_dir / schedule.OFFSITE_MARKER
+        marker.write_text("ok", encoding="utf-8")
+        old_ts = (datetime.now(UTC) - timedelta(hours=40)).timestamp()
+        os.utime(marker, (old_ts, old_ts))
+        assert schedule.status()["backup_overdue"] is True

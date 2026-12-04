@@ -21,6 +21,7 @@ T = TypeVar("T")
 #: Public read endpoints are immutable between collection runs; allow short
 #: browser/proxy reuse with background revalidation.
 CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
+PRIVATE_CACHE_CONTROL = "private, no-cache"
 
 
 def data_version(conn: sqlite3.Connection) -> str:
@@ -117,13 +118,19 @@ def cached_json(
     conn: sqlite3.Connection,
     endpoint: str,
     loader: Callable[[], Any],
+    *,
+    private: bool = False,
 ) -> Response:
     """Serve a read-only JSON endpoint with weak ETag, 304, and run-keyed caching."""
     canonical_query = urlencode(sorted(request.query_params.multi_items()))
-    key = f"{endpoint}?{canonical_query}" if canonical_query else endpoint
+    base_key = f"{endpoint}?{canonical_query}" if canonical_query else endpoint
+    key = f"private:{base_key}" if private else base_key
     version = data_version(conn)
     etag = make_etag(version, key)
-    headers = {"ETag": etag, "Cache-Control": CACHE_CONTROL}
+    headers = {
+        "ETag": etag,
+        "Cache-Control": PRIVATE_CACHE_CONTROL if private else CACHE_CONTROL,
+    }
 
     if etag_matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=304, headers=headers)

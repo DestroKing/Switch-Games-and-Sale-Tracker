@@ -8,9 +8,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 
-from switch_tracker import selection
+from switch_tracker import selection, settings
 from switch_tracker.web import cache, queries
 from switch_tracker.web.deps import get_conn
+from switch_tracker.web.guard import is_admin
 
 #: FastAPI's Annotated form. The bare Depends()-in-default idiom is a mutable
 #: default in every other context, which is why linters flag it.
@@ -26,7 +27,18 @@ def summary(request: Request, conn: Conn) -> Response:
 
 @router.get("/health")
 def health(request: Request, conn: Conn) -> Response:
-    return cache.cached_json(request, conn, "/api/health", lambda: queries.health(conn))
+    admin = is_admin(request)
+
+    def _load() -> dict[str, object]:
+        payload = queries.health(conn)
+        if not admin:
+            payload = {
+                **payload,
+                "stores": [{k: v for k, v in row.items() if k != "detail"} for row in payload["stores"]],
+            }
+        return payload
+
+    return cache.cached_json(request, conn, "/api/health", _load, private=admin and settings.is_cloud())
 
 
 @router.get("/movers")

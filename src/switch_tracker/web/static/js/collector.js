@@ -92,6 +92,16 @@ export async function loadSchedule() {
   }
   if (!s.supported) {
     note.textContent = "";
+  } else if (s.kind === "timer") {
+    let html = `<span class="status ok">Collects every ${esc(s.every_hours)} hours</span>` +
+      (s.last_success ? `<span class="muted"> · last ${esc(s.last_success)}</span>` : "");
+    if (s.overdue) {
+      html += `<div class="notice error" role="alert"><div><b>No successful collection for over two schedule periods.</b> Check the server logs.</div></div>`;
+    }
+    if (s.backup_overdue) {
+      html += `<div class="notice error" role="alert"><div><b>Off-server backup has not succeeded in 36 hours</b> — check <code>journalctl -u switch-tracker-backup</code>.</div></div>`;
+    }
+    note.innerHTML = html;
   } else if (s.registered) {
     note.innerHTML = `<span class="status ok">Collects daily on its own</span>` +
       (s.next_run ? `<span class="muted"> · next ${esc(s.next_run)}</span>` : "") +

@@ -26,7 +26,7 @@ from switch_tracker.core import db
 from switch_tracker.web import deps, queries
 from switch_tracker.web.cache import ReadCache
 from switch_tracker.web.errors import json_error_handler
-from switch_tracker.web.guard import LocalOnly
+from switch_tracker.web.guard import CloudGuard, LocalOnly
 from switch_tracker.web.routers import actions, data, events, pages, watch
 
 
@@ -121,10 +121,14 @@ def create_app(port: int) -> FastAPI:
 
     app = FastAPI(title="switch-tracker", docs_url=None, redoc_url=None, lifespan=_lifespan)
     app.state.read_cache = ReadCache()
-    # LocalOnly is added AFTER SseSafeGZipMiddleware so LocalOnly wraps the
-    # outside and rejects forbidden hosts/origins before compression runs.
+    # Guard middleware is added AFTER SseSafeGZipMiddleware so it wraps the
+    # outside and rejects forbidden hosts/origins/paths before compression runs.
     app.add_middleware(SseSafeGZipMiddleware, minimum_size=500)
-    app.add_middleware(LocalOnly, port=port)
+    if settings.is_cloud():
+        host, token = settings.cloud_config()
+        app.add_middleware(CloudGuard, host=host, token=token)
+    else:
+        app.add_middleware(LocalOnly, port=port)
 
     app.mount("/static", RevalidatingStaticFiles(directory=str(resources.static_dir())), name="static")
     app.include_router(pages.router)
@@ -182,5 +186,8 @@ def serve(collect_on_launch: bool | None = None) -> int:
 
     # The app OBJECT, never the "module:app" string form -- string import does
     # not survive freezing.
-    uvicorn.run(app, host="127.0.0.1", port=config.port, log_level="warning")
+    if settings.is_cloud():
+        uvicorn.run(app, host="127.0.0.1", port=config.port, log_level="warning", limit_concurrency=64)
+    else:
+        uvicorn.run(app, host="127.0.0.1", port=config.port, log_level="warning")
     return 0
