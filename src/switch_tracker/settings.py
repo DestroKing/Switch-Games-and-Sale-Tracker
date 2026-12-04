@@ -13,6 +13,31 @@ from dataclasses import dataclass
 from switch_tracker import paths
 
 _FILE = "settings.json"
+_CLOUD_VARS = ("TRACKER_PUBLIC_HOST", "TRACKER_ADMIN_TOKEN")
+
+
+def mode() -> str:
+    raw = os.environ.get("TRACKER_MODE", "")
+    if raw not in ("", "local", "cloud"):
+        raise RuntimeError(f"TRACKER_MODE must be 'cloud' or unset, not {raw!r}")
+    if raw != "cloud" and any(os.environ.get(v) for v in _CLOUD_VARS):
+        raise RuntimeError("cloud variables are set but TRACKER_MODE is not 'cloud'")
+    return raw or "local"
+
+
+def is_cloud() -> bool:
+    return mode() == "cloud"
+
+
+def cloud_config() -> tuple[str, str]:
+    """(public host, admin token), or RuntimeError. Fail closed."""
+    host = os.environ.get("TRACKER_PUBLIC_HOST", "").strip().lower()
+    token = os.environ.get("TRACKER_ADMIN_TOKEN", "")
+    if not host or len(token) < 32 or len(set(token)) < 10:
+        raise RuntimeError(
+            "cloud mode needs TRACKER_PUBLIC_HOST and a random TRACKER_ADMIN_TOKEN (32+ chars)"
+        )
+    return host, token
 
 
 @dataclass(frozen=True, slots=True)

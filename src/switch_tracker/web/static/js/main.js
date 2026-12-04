@@ -1,6 +1,6 @@
 import { $, esc, num, skeleton } from "./dom.js";
 import { api } from "./api.js";
-import { state, shared, readUrl } from "./state.js";
+import { ADMIN, ACTIVE_RUN, state, shared, readUrl } from "./state.js";
 import { setCollectorStores, paintCollector, loadSchedule } from "./collector.js";
 import { setMoversData, paintMoverStoreFilter, paintMovers, initMovers } from "./movers.js";
 import { loadWatch, initWatchlist } from "./watchlist.js";
@@ -66,9 +66,9 @@ async function boot() {
   paintMoverStoreFilter();
   paintMovers();
 
-  loadSchedule(); // not awaited: an OS query, and nothing below depends on it
+  if (ADMIN) loadSchedule(); // not awaited: an OS query, and nothing below depends on it
   // Watchlist before the table: the table's ☆ buttons are painted from it.
-  await Promise.all([loadWatch(), loadFacets()]);
+  await Promise.all([ADMIN ? loadWatch() : null, loadFacets()]);
   await search();
 }
 
@@ -146,7 +146,6 @@ initCatalog();
 
 // A run may already be going -- started on launch, or by a tab that has since
 // been closed. Reattach to it rather than pretending nothing is happening.
-const activeRun = typeof window.ACTIVE_RUN !== "undefined" ? window.ACTIVE_RUN : null;
-if (activeRun) follow(activeRun);
+if (ADMIN && ACTIVE_RUN) follow(ACTIVE_RUN);
 readUrl();
 boot();

@@ -731,6 +731,8 @@ table.offers th { position: static; }
 .schedule-note { margin: 0 0 var(--s3); font-size: var(--t-sm); }
 .schedule-note:empty { display: none; }
 .schedule-note code { font-family: var(--mono); color: var(--ink-2); }
+.schedule-note .notice { margin-top: var(--s2); margin-bottom: var(--s2); }
+.schedule-note .notice:last-child { margin-bottom: 0; }
 
 /* Price history under a best price: a dim "lowest ₹X", or the tag when the
    price IS the all-time low. Block-level so the price column stays aligned. */
@@ -876,6 +878,14 @@ dialog.game-drawer::backdrop {
   border-top: 2.5px solid var(--series-color, var(--info));
 }
 .legend-swatch.is-import { border-top-style: dashed; }
+.series-0 { --series-color: #58a6ff; }
+.series-1 { --series-color: #4cc76a; }
+.series-2 { --series-color: #e0a72e; }
+.series-3 { --series-color: #f2555f; }
+.series-4 { --series-color: #c084fc; }
+.series-5 { --series-color: #2dd4bf; }
+.series-6 { --series-color: #fb923c; }
+.series-7 { --series-color: #f472b6; }
 .legend-name {
   flex: 1 1 auto; min-width: 0; color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

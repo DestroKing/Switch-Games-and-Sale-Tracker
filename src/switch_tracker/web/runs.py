@@ -8,6 +8,7 @@ browser tab that started it.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import subprocess
@@ -48,23 +49,42 @@ class PidLock:
 
     def read_pid(self) -> int | None:
         try:
-            return int(self.path.read_text(encoding="utf-8").strip())
-        except (OSError, ValueError):
-            # Missing or truncated. A corrupt lock must not be more permanent
-            # than a real one.
+            return int(self.path.read_text(encoding="utf-8").split()[0])
+        except (OSError, ValueError, IndexError):
+            # Missing, empty, or truncated. A corrupt lock must not be more
+            # permanent than a real one.
             return None
 
     def write_pid(self, pid: int) -> None:
-        self.path.write_text(str(pid), encoding="utf-8")
+        start = _start_time(pid)
+        text = f"{pid} {start}" if start is not None else str(pid)
+        self.path.write_text(text, encoding="utf-8")
 
     def release(self) -> None:
         self.path.unlink(missing_ok=True)
 
     def holder_alive(self) -> bool:
-        pid = self.read_pid()
-        if pid is None:
+        try:
+            parts = self.path.read_text(encoding="utf-8").split()
+            pid = int(parts[0])
+        except (OSError, ValueError, IndexError):
             return False
-        return _process_alive(pid)
+        if not _process_alive(pid):
+            return False
+        recorded_start = parts[1] if len(parts) > 1 else None
+        if recorded_start is None:
+            return True
+        current_start = _start_time(pid)
+        return current_start is None or current_start == recorded_start
+
+
+def _start_time(pid: int) -> str | None:
+    """Process start time from ``/proc/{pid}/stat`` (Linux), or None."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        return text.rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
 
 
 def _process_alive(pid: int) -> bool:
@@ -78,6 +98,9 @@ def _process_alive(pid: int) -> bool:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return str(pid) in result.stdout
+    with contextlib.suppress(ChildProcessError):
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
     try:
         os.kill(pid, 0)
     except (OSError, ProcessLookupError):
@@ -95,7 +118,21 @@ def _default_spawn(command: list[str]) -> int:
       * DEVNULL for all three streams -- a --windowed parent has invalid
         standard handles, and a child inheriting them fails to launch at all.
     """
+    from switch_tracker import settings
+
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    if settings.is_cloud():
+        env = {k: v for k, v in os.environ.items() if k != "TRACKER_ADMIN_TOKEN"}
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=None,
+            stderr=None,
+            env=env,
+            creationflags=creationflags,
+            close_fds=True,
+        )
+        return process.pid
     process = subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
@@ -156,8 +193,7 @@ class RunLauncher:
         Called on dashboard startup and before every launch, so a killed
         worker or a machine that slept mid-run cannot wedge the app.
         """
-        pid = self._lock.read_pid()
-        if pid is not None and _process_alive(pid):
+        if self._lock.holder_alive():
             return
 
         with self._db_lock:

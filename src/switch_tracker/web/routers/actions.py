@@ -12,7 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from switch_tracker import selection
+from switch_tracker import selection, settings
 from switch_tracker.config import overrides
 from switch_tracker.web.deps import get_launcher
 from switch_tracker.web.errors import ok, problem
@@ -63,6 +63,8 @@ def collect(launcher: Launcher, only: str = "") -> JSONResponse:
 
 @router.post("/probe")
 def probe(launcher: Launcher) -> JSONResponse:
+    if settings.is_cloud():
+        return problem(404, "This needs the Windows app.")
     return _start(launcher, "probe")
 
 
@@ -85,6 +87,8 @@ def inspect(store_id: str, launcher: Launcher) -> JSONResponse:
     every other action -- the exe re-invoking itself -- which is precisely why
     it is not a special case here.
     """
+    if settings.is_cloud():
+        return problem(404, "This needs the Windows app.")
     known = {s.id for s in overrides.active_stores()}
     if store_id not in known:
         return problem(404, f"Unknown store: {store_id}")

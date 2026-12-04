@@ -1,5 +1,6 @@
 import { $, esc, num } from "./dom.js";
 import { api } from "./api.js";
+import { BASE } from "./state.js";
 
 let streaming = false;
 let onRunCompleteCb = null;
@@ -111,7 +112,7 @@ export function follow(runId, fromSeq = 0, kind = "") {
   setRunState("running", "Running");
   paintProgress();
 
-  const source = new EventSource(`/api/runs/${runId}/events?request_from=${fromSeq}`);
+  const source = new EventSource(`${BASE}/api/runs/${runId}/events?request_from=${fromSeq}`);
 
   source.onmessage = () => {};
   source.addEventListener("run_started", (e) => {

@@ -1,5 +1,9 @@
 import { $ } from "./dom.js";
 
+export const ADMIN = document.body.dataset.admin === "true";
+export const BASE = document.body.dataset.base || "";
+export const ACTIVE_RUN = JSON.parse(document.body.dataset.activeRun || "null");
+
 // store and region are SETS. platform and condition stay single-valued -- their
 // controls are three-way segments whose first option already means "all".
 // `game` is a match key (one game's offers, exactly -- a text search would miss
@@ -47,7 +51,7 @@ export const GAME_COLS = [
   },
   { key: null, label: "Where" },
   { key: "offers", label: "Offers", sortable: true, num: true, hint: "Listings across every store" },
-  { key: null, label: "Watch", hideLabel: true },
+  ...(ADMIN ? [{ key: null, label: "Watch", hideLabel: true }] : []),
 ];
 
 export const COLS = [

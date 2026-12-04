@@ -29,13 +29,16 @@ from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
-from switch_tracker import paths
+from switch_tracker import paths, settings
 from switch_tracker.config import overrides
 from switch_tracker.core import db
 from switch_tracker.web.runs import PidLock, RunAlreadyActive, RunLauncher, worker_command
 
 TASK_NAME = "switch-tracker daily collection"
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+#: Must match deploy/cloud/switch-tracker-collect.timer.
+CLOUD_EVERY_HOURS = 6
+OFFSITE_MARKER = "offsite-backup.ok"
 
 
 def latest_slot(at: str, now: datetime | None = None) -> datetime:
@@ -317,6 +320,25 @@ def status() -> dict[str, Any]:
     changing an OS task from a web endpoint is exactly the kind of capability a
     cross-site request should never be able to reach, so that stays CLI-only.
     """
+    if settings.is_cloud():
+        conn = db.connect()
+        try:
+            db.ensure_schema(conn)
+            finished = last_collection_finished(conn)
+        finally:
+            conn.close()
+        marker = paths.data_dir() / OFFSITE_MARKER
+        backup_at = datetime.fromtimestamp(marker.stat().st_mtime, UTC) if marker.exists() else None
+        now = datetime.now(UTC)
+        return {
+            "supported": True,
+            "registered": True,
+            "kind": "timer",
+            "every_hours": CLOUD_EVERY_HOURS,
+            "last_success": finished.isoformat() if finished else None,
+            "overdue": finished is None or now - finished > timedelta(hours=2 * CLOUD_EVERY_HOURS + 1),
+            "backup_overdue": backup_at is None or now - backup_at > timedelta(hours=36),
+        }
     if sys.platform != "win32":
         return {"supported": False}
     # CSV, no header, read by COLUMN POSITION: the labels are translated on a
