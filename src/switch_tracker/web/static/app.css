@@ -795,6 +795,54 @@ button.watch[aria-pressed="true"] { color: var(--warn); }
 .movers-toolbar { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); font-size: var(--t-sm); color: var(--ink-2); }
 #movers .name { display: inline-block; padding: 3px 0; }
 
+.drops-spotlight { margin-bottom: var(--s3); }
+.drops-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--s2); }
+.drops-title {
+  margin: 0; font-size: var(--t-label); text-transform: uppercase;
+  letter-spacing: 0.08em; color: var(--ink-2); font-weight: 600;
+}
+.drops-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s2);
+}
+.drop-card {
+  display: flex; flex-direction: column; gap: var(--s1); min-width: 0;
+  padding: var(--s2) var(--s3);
+  background: var(--surface); border: 1px solid var(--line);
+  border-left: 3px solid var(--drop); border-radius: var(--r-md);
+  text-decoration: none;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.drop-card:hover {
+  background: var(--surface-hover); border-color: var(--line-strong);
+  border-left-color: var(--drop); text-decoration: none;
+}
+.drop-card-title {
+  color: var(--ink); font-size: var(--t-sm); font-weight: 500; line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+.drop-card-store {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1);
+  min-width: 0; color: var(--ink-2); font-size: var(--t-label);
+}
+.drop-card-store .tag.import { margin-left: 0; }
+.drop-card-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--s2); margin-top: auto; padding-top: var(--s1);
+}
+.drop-card-price {
+  font-family: var(--mono); font-variant-numeric: tabular-nums;
+  font-weight: 600; font-size: var(--t-base); color: var(--ink);
+}
+.drop-pill {
+  display: inline-flex; align-items: center;
+  padding: 1px 6px; border-radius: var(--r-sm);
+  background: var(--ok-bg); color: var(--drop);
+  font: 600 var(--t-label)/1.4 var(--mono); font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* =================================================== box-art & game title */
 
 .game-title-wrap {
@@ -987,6 +1035,7 @@ dialog.game-drawer::backdrop {
      the narrow-screen equivalent of the distance it gets on desktop. */
   .actionbar .spacer { flex-basis: 100%; height: 0; }
   .actionbar .divider { display: none; }
+  .drops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 720px), (pointer: coarse) {
   .searchwrap kbd { display: none; }

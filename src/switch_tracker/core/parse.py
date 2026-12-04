@@ -183,10 +183,24 @@ ACCESSORY = _patterns(
     r"\bno\s+game\b(?!\s+no\s+life)",
     # Amazon.in, live: "SwitchDeck 4K HDMI KVM Switch by Sewell" (not a console).
     r"\b(?:kvm|hdmi)\s+(?:kvm\s+)?switch\b",
-    # Play-Asia, live: "Protective Filter for Nintendo Switch" & "FPS Stick for
-    # Nintendo Switch Pro-Con" (screen protector / thumbstick grip).
-    r"\bprotective\s+filter\b",
-    r"\bfps\s+stick\b",
+    # Play-Asia & other live feeds: screen films, guards, shell covers, card
+    # cases, stick caps, kickstands, chargers, and promo/OST non-game items.
+    # Specific multi-word phrases keep real games like "WWE 2K18 (No Art Cover)",
+    # "Pocket Bravery", and "Stick Fight: The Game" as GAME.
+    r"\bprotective\s+(?:filter|film|cover)s?\b",
+    r"\bprotection\s+(?:film|cover)s?\b",
+    r"\bprotect\s+separate\s+covers?\b",
+    r"\bback\s+covers?\b",
+    r"\bscreen\s+guards?\b",
+    r"\bcard\s+(?:pockets?|pods?)\b",
+    r"\b(?:fps|analog)\s+sticks?\b",
+    r"\bkickstands?\b",
+    r"\bmagnet\s+bumpers?\b",
+    r"\brapid\s+charge\s+kits?\b",
+    r"\brf\s+switch\b",
+    r"\bslim\s+travel\b",
+    r"\bost\s+cds?\b",
+    r"\bpencil\s*(?:&|and)\s*sharpener\b",
     # Import accessories leaking onto the top of BEST PRICE ↑:
     # "Go-Tcha Classic Wristband Replacement", "Play Up Button Set for Nintendo
     # Switch", "Cyber Gadget Silicon Cover for Monster Ball Plus".

@@ -259,6 +259,13 @@ class TestRealFeedTitles:
             # greeksaturn: steelbook editions with a game stay; only empty "no game" cases drop.
             "Onimusha Way of the Sword Nintendo Switch 2 Steelbook Edition",
             "No Game No Life Nintendo Switch",
+            # False-positive guards for expanded ACCESSORY patterns.
+            "WWE 2K18 (No Art Cover) - Nintendo Switch",
+            "Pocket Bravery",
+            "Pocket Card Jockey",
+            "Stick Fight: The Game",
+            "Monster Hunter Stories",
+            "Guardian Tales",
         ],
     )
     def test_kept_as_games(self, title: str) -> None:
@@ -306,9 +313,47 @@ class TestRealFeedTitles:
                 "SwitchDeck 4K HDMI KVM Switch by Sewell, Switch Easily Between Two PCs",
                 ProductKind.ACCESSORY,
             ),
-            # playasia, live: screen protector & thumbstick grip.
+            # playasia & live DB: screen films/guards, covers, card cases, sticks, chargers, OST/promo.
             ("Protective Filter for Nintendo Switch (Japan)", ProductKind.ACCESSORY),
-            ("FPS Stick for Nintendo Switch Pro-Con (Ink Violet/Ink Yellow)", ProductKind.ACCESSORY),
+            (
+                "MaxGames LCD Protective Film for Nintendo Switch 2 (Anti-Fingerprint) (Japan)",
+                ProductKind.ACCESSORY,
+            ),
+            ("Nintendo Switch Protection Film (Blue Light Cut) (Japan)", ProductKind.ACCESSORY),
+            ("Screen Guard for Nintendo Switch (Antifouling Type) (Japan)", ProductKind.ACCESSORY),
+            ("Crystal Back Cover for Nintendo Switch (Japan)", ProductKind.ACCESSORY),
+            ("Separate Protective Cover for Nintendo Switch (Clear) (Japan)", ProductKind.ACCESSORY),
+            (
+                "Cyber Gadget Premium Protect Separate Cover for Nintendo Switch (Clear Gray) (Japan)",
+                ProductKind.ACCESSORY,
+            ),
+            (
+                "Cyber Gadget Premium Protection Cover for Nintendo Switch (Clear) (Japan)",
+                ProductKind.ACCESSORY,
+            ),
+            ("Nintendo Switch 2 Card Pocket 24 (Question Block) (Japan)", ProductKind.ACCESSORY),
+            (
+                "Card Pod Collection for Nintendo Switch 2 (Animal Crossing: New Horizons Type C) (Japan)",
+                ProductKind.ACCESSORY,
+            ),
+            ("FPS Stick for Nintendo Switch Pro-Con (Ink Violet/Ink Yellow) (Japan)", ProductKind.ACCESSORY),
+            (
+                "Cyber Gadget Analog Stick Damage Stopper for Nintendo Switch Pro-Con (Japan)",
+                ProductKind.ACCESSORY,
+            ),
+            ("Kickstand for Nintendo Switch (Repairbox) - Nintendo Switch", ProductKind.ACCESSORY),
+            (
+                "Cyber Gadget Magnet Bumper with Glass Panel for Nintendo Switch (Red) (Japan)",
+                ProductKind.ACCESSORY,
+            ),
+            ("Bionik Rapid Charge Kit for Nintendo Switch (US)", ProductKind.ACCESSORY),
+            ("RF Switch for Nintendo 64 (Europe)", ProductKind.ACCESSORY),
+            ("Nintendo Switch Slim Travel Deluxe Animal Crossing Tom Nook [PDP]", ProductKind.ACCESSORY),
+            ("NSW\u2122, NSW2\u2122 River City: Rival Showdown OST CD (Asia)", ProductKind.ACCESSORY),
+            (
+                "Nintendo Super Mario Maker 2 promo Pencil & Sharpener Nintendo Switch",
+                ProductKind.ACCESSORY,
+            ),
             # import accessories leaking onto the top of BEST PRICE ↑.
             ("Go-Tcha Classic Wristband Replacement", ProductKind.ACCESSORY),
             ("Play Up Button Set for Nintendo Switch", ProductKind.ACCESSORY),

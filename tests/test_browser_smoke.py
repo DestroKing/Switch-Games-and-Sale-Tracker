@@ -8,6 +8,7 @@ real data directory and never spawns background collector/probe/fx/cover runs.
 from __future__ import annotations
 
 import json
+import re
 import socket
 import threading
 import time
@@ -293,6 +294,8 @@ def _run_core_dashboard_flow(page: Page, base_url: str, audit: _NetworkAudit) ->
     page.goto(base_url, wait_until="networkidle")
 
     # Games view renders all 3 matched games and the seeded watchlist entry.
+    # Local/admin mode keeps In stock only unchecked by default.
+    expect(page.locator("#stock")).not_to_be_checked()
     game_rows = page.locator("#list table.table-games tbody tr")
     expect(game_rows).to_have_count(3)
     expect(page.locator("#watch")).to_contain_text("Zelda")
@@ -446,7 +449,21 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
         expect(page.locator("#watchImport")).to_be_visible()
 
         # Games load and Watchlist starts empty (never reads server watchlist.local.json).
+        # Anonymous cloud visitors default to In stock only with a clean URL.
+        expect(page.locator("#stock")).to_be_checked()
+        assert "in_stock" not in page.url
         expect(page.locator("#list table.table-games tbody tr")).to_have_count(3)
+
+        # Today's Best Drops spotlight renders top in-stock drops sorted by drop %.
+        spotlight = page.locator("#movers .drops-spotlight")
+        expect(spotlight).to_be_visible()
+        drop_cards = spotlight.locator("a.drop-card")
+        expect(drop_cards).to_have_count(2)
+        expect(drop_cards.nth(0)).to_contain_text("Zelda")
+        expect(drop_cards.nth(0)).to_contain_text("4,499")
+        expect(drop_cards.nth(0)).to_contain_text("-10%")
+        expect(drop_cards.nth(1)).to_contain_text("Play-Asia")
+        expect(drop_cards.nth(1)).to_contain_text("-8%")
         _assert_no_horizontal_overflow(page)
 
         # Clicking Watch on Hades adds it to localStorage, expands Watchlist, and shows Export.
@@ -524,6 +541,19 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
             "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
         )
         assert stored_after == []
+
+        # Unchecking In stock only persists as ?in_stock=0 across reloads; re-checking restores clean URL.
+        filters_toggle.click()
+        expect(filters_drawer).to_be_visible()
+        page.locator("#stock").uncheck()
+        expect(page).to_have_url(re.compile(r"[?&]in_stock=0(?:&|$)"))
+        page.reload(wait_until="networkidle")
+        expect(page.locator("#stock")).not_to_be_checked()
+        assert "in_stock=0" in page.url
+        filters_toggle.click()
+        expect(filters_drawer).to_be_visible()
+        page.locator("#stock").check()
+        expect(page).not_to_have_url(re.compile(r"in_stock="))
 
         # Anonymous cloud mode must never call admin-only endpoints.
         assert "/api/watchlist" not in audit.requested_paths
