@@ -187,6 +187,13 @@ _CONSOLE_TAIL = re.compile(
     r"\s*[-\u2013\u2014:]\s*(?P<tail>.+)$",
     re.IGNORECASE,
 )
+#: Comma-separated SEO tails appended right after an explicit Switch marker
+#: (hgworld: "Animal Crossing New Horizons Switch 2 Edition Game Card, Nintendo Life Simulation, ...").
+_CONSOLE_COMMA_TAIL = re.compile(
+    r"^(?P<head>.+?\b(?:nintendo\s+)?switch(?:\s*2)?(?:\s+edition)?(?:\s+game(?:s|\s*card|\s*cartridge)?)?)"
+    r"\s*,\s*(?P<tail>.+)$",
+    re.IGNORECASE,
+)
 _MARKETING_CUES = re.compile(
     r"\b(best\s+price|fast\s+delivery|adventure|action[-\s]packed|multiplayer|shooter|platformer|"
     r"gameplay|experience|visuals|graphics|dive\s+into|high[-\s]octane|fast[-\s]paced|"
@@ -334,8 +341,8 @@ def match_key(title: str) -> str:
         if bar and not head_has_console and _is_console_tail_pipe(title):
             words = _words(head) or _words(title)
         else:
-            # Guarded non-pipe marketing tail after explicit "Nintendo Switch [2]".
-            m = None if bar else _CONSOLE_TAIL.match(title)
+            # Guarded non-pipe marketing tail after explicit Switch marker (dash/colon or comma).
+            m = None if bar else (_CONSOLE_TAIL.match(title) or _CONSOLE_COMMA_TAIL.match(title))
             tail_text = m.group("tail") if m else ""
             tail_words = _words(tail_text) if m else []
             if (

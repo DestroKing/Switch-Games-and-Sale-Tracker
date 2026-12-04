@@ -516,6 +516,9 @@ class TestNormaliseTitle:
         [
             ("Nintendo Switch Sports (JPIM) (English) - Switch", "sports"),
             ("Nintendo Switch Sports (Game Only)", "sports"),
+            ("Sports Party \u2013 Switch \u2013 Used \u2013 Cart Only", "sports party"),
+            ("Splatoon 2 - Switch - Cartridge Only", "splatoon 2"),
+            ("Fitness Boxing - Switch - Game Only", "fitness boxing"),
             (
                 "The Legend of Zelda: Tears of the Kingdom - Switch 2 (Preowned / Multilingual)",
                 "the legend of zelda tears of the kingdom",
@@ -542,6 +545,8 @@ class TestNormaliseTitle:
     def test_preserves_meaningful_years_partial_cartridges_and_editions(self) -> None:
         assert normalise_title("Just Dance 2023 Edition - Nintendo Switch") == "just dance 2023"
         assert "only" in normalise_title("Borderlands (Includes only Borderlands 1 Full Game)")
+        assert "only" in normalise_title("Borderlands - Includes only Borderlands 1 Full Game")
+        assert normalise_title("Only Up - Nintendo Switch") == "only up"
         assert "deluxe" in normalise_title("Mario Kart 8 [Deluxe Edition]")
         assert "deluxe" in normalise_title("Mario Kart 8 (Deluxe Edition, Switch/Lite/OLED Compatible)")
         assert "vr" in normalise_title("Nintendo Labo (VR)")
