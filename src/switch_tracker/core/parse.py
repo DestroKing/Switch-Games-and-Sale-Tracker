@@ -438,9 +438,9 @@ def infer_condition(context: str) -> Condition:
 # ---------------------------------------------------------------- title clean
 
 NOISE = _patterns(
-    r"\bnintendo\s*switch\s*2\b",
+    r"\bnintendo\s*switch\s*[12]\b",
     r"\bnintendo\s*switch\b",
-    r"\bswitch\s*2\b",
+    r"\bswitch\s*[12]\b",
     r"\bswitch\b",
     r"\b(nsw\s*2|nsw|ns2|ns)\b",
     # The physical format, which is all a "game card" or a Switch 2 "game-key
@@ -510,6 +510,7 @@ _BRACKET = re.compile(r"[(\[]([^)\]]*)[)\]]")
 _WHOLE_NOTE = re.compile(
     r"^\s*(incl(udes?|uding)?|inkl)\b(?!\s+only\b)"
     r"|\bcover\b"
+    r"|^\s*revised(?:\s+\d+)?\s*$"
     r"|^\s*only\s*$"
     r"|^\s*20[12]\d\s*$"
 )
@@ -517,6 +518,7 @@ _BRACKET_NOTE_PHRASES = (
     re.compile(r"\bplays?\s+in\s+english\b"),
     re.compile(r"\b(?:for[\s,/]+)?(?:(?:switch(?:\s*2)?|lite|oled|vr)[\s,/]+)*compatible\b"),
     re.compile(r"\bshipping\s+within\s+\d+\s+days?\b"),
+    re.compile(r"\bback[-\s]?order\b.*$"),
 )
 
 

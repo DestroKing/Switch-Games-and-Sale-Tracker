@@ -537,6 +537,12 @@ class TestNormaliseTitle:
             ("Celeste (for Switch, VR Compatible)", "celeste"),
             ("Celeste [Asia Import : Plays in English]", "celeste"),
             ("Celeste (Shipping within 7 Days)", "celeste"),
+            ("Final Fantasy Resonance - Nintendo Switch 1", "final fantasy resonance"),
+            (
+                "Final Fantasy Resonance [Game-Key Card] - Nintendo Switch 2 [Backorder ETA: Week of Nov 20]",
+                "final fantasy resonance",
+            ),
+            ("Xenoblade Chronicles 2 - Nintendo Switch (Revised Cart 006)", "xenoblade chronicles 2"),
         ],
     )
     def test_strips_store_tags_shipping_boutique_and_release_years(self, raw: str, expected: str) -> None:
