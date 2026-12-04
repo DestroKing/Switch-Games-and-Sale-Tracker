@@ -27,10 +27,12 @@ from switch_tracker.web.app import create_app
 from switch_tracker.web.runs import PidLock, RunLauncher
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+def _bind_ephemeral_socket() -> tuple[socket.socket, int]:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(128)
+    return sock, int(sock.getsockname()[1])
 
 
 def _seed_fixture_db(tmp_path: Path) -> Path:
@@ -170,36 +172,43 @@ def live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str
 
     db_path = _seed_fixture_db(tmp_path)
     conn = db.connect(db_path)
-
-    def forbid_spawn(command: list[str]) -> int:
-        raise AssertionError(f"Browser smoke test must never spawn a worker: {command}")
-
-    launcher = RunLauncher(conn, PidLock(tmp_path / "run.lock"), spawn=forbid_spawn, db_lock=deps.db_lock)
-
-    port = _free_port()
-    app = create_app(port)
-    app.dependency_overrides[deps.get_conn] = lambda: conn
-    app.dependency_overrides[deps.get_launcher] = lambda: launcher
-
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-    server = uvicorn.Server(config)
-    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
-
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-
-    deadline = time.monotonic() + 10.0
-    while not server.started and time.monotonic() < deadline:
-        if not thread.is_alive():
-            raise RuntimeError("uvicorn test server exited before starting")
-        time.sleep(0.05)
-    assert server.started, "uvicorn test server did not start within 10s"
-
+    sock: socket.socket | None = None
+    server: uvicorn.Server | None = None
+    thread: threading.Thread | None = None
     try:
+
+        def forbid_spawn(command: list[str]) -> int:
+            raise AssertionError(f"Browser smoke test must never spawn a worker: {command}")
+
+        launcher = RunLauncher(conn, PidLock(tmp_path / "run.lock"), spawn=forbid_spawn, db_lock=deps.db_lock)
+
+        sock, port = _bind_ephemeral_socket()
+        app = create_app(port)
+        app.dependency_overrides[deps.get_conn] = lambda: conn
+        app.dependency_overrides[deps.get_launcher] = lambda: launcher
+
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        server = uvicorn.Server(config)
+        server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+
+        deadline = time.monotonic() + 10.0
+        while not server.started and time.monotonic() < deadline:
+            if not thread.is_alive():
+                raise RuntimeError("uvicorn test server exited before starting")
+            time.sleep(0.05)
+        assert server.started, "uvicorn test server did not start within 10s"
+
         yield f"http://127.0.0.1:{port}"
     finally:
-        server.should_exit = True
-        thread.join(timeout=5)
+        if server is not None:
+            server.should_exit = True
+        if thread is not None:
+            thread.join(timeout=5)
+        if sock is not None:
+            sock.close()
         conn.close()
         deps.reset()
         paths.data_dir.cache_clear()
@@ -231,7 +240,7 @@ class _NetworkAudit:
 
     def _on_response(self, response: Response) -> None:
         url = response.url
-        if not url.startswith(self.base_url):
+        if url != self.base_url and not url.startswith(f"{self.base_url}/"):
             return
         parsed = urlparse(url)
         if response.status >= 400:
@@ -324,10 +333,10 @@ def _run_core_dashboard_flow(page: Page, base_url: str, audit: _NetworkAudit) ->
 
 def test_dashboard_smoke_desktop(live_server: str, chromium_browser: Browser) -> None:
     context = chromium_browser.new_context(viewport={"width": 1280, "height": 800})
-    page = context.new_page()
-    audit = _NetworkAudit(live_server)
-    audit.attach(page)
     try:
+        page = context.new_page()
+        audit = _NetworkAudit(live_server)
+        audit.attach(page)
         _run_core_dashboard_flow(page, live_server, audit)
     finally:
         context.close()
@@ -335,10 +344,10 @@ def test_dashboard_smoke_desktop(live_server: str, chromium_browser: Browser) ->
 
 def test_dashboard_smoke_mobile(live_server: str, chromium_browser: Browser) -> None:
     context = chromium_browser.new_context(viewport={"width": 390, "height": 844})
-    page = context.new_page()
-    audit = _NetworkAudit(live_server)
-    audit.attach(page)
     try:
+        page = context.new_page()
+        audit = _NetworkAudit(live_server)
+        audit.attach(page)
         _run_core_dashboard_flow(page, live_server, audit)
 
         # Mobile sort control is visible and re-orders the table cleanly.
