@@ -66,10 +66,12 @@ export function paintChips() {
 export function syncLayoutControls() {
   const layoutEl = $("layout");
   if (!layoutEl) return;
-  layoutEl.hidden = state.view !== "games";
+  const isGames = state.view === "games";
+  layoutEl.hidden = !isGames;
   layoutEl.querySelectorAll("button").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.v === state.layout))
   );
+  $("listingsSection")?.classList.toggle("is-grid", isGames && state.layout === "grid");
 }
 
 export function syncQuickPills() {

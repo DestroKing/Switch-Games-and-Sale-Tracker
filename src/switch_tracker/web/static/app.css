@@ -523,6 +523,7 @@ body[data-admin="false"] .site-footer { order: 5; }
 }
 .mobile-filters-toggle { display: none; }
 .mobile-sort { display: none; }
+#listingsSection.is-grid .mobile-sort { display: inline-block; font-size: var(--t-sm); }
 .toolbar-filters { display: contents; }
 .toolbar input[type="search"] { flex: 1 1 260px; min-width: 200px; }
 /* The "/" affordance. A hint, not a control -- pointer-events stay off so it
@@ -1194,6 +1195,9 @@ dialog.game-drawer::backdrop {
   color: var(--ink-3); font-size: var(--t-sm);
 }
 .site-footer p { margin: 0; max-width: 72ch; }
+.site-footer p + p { margin-top: var(--s2); }
+.site-footer a { color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; }
+.site-footer a:hover { color: var(--ink); }
 
 /* ================================================================ subset */
 

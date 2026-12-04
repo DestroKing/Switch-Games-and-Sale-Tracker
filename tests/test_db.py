@@ -225,3 +225,25 @@ class TestThreadSharing:
     def test_the_interpreter_actually_serializes_sqlite_access(self) -> None:
         """Sharing is only safe because SQLite takes the lock. Assert, do not assume."""
         db.assert_threadsafe()
+
+
+class TestHobbyallRegionMigration:
+    def test_reclassifies_legacy_hobbyall_in_rows_to_jp(self, tmp_path: Path) -> None:
+        path = tmp_path / "hobbyall.db"
+        conn = db.connect(path)
+        db.ensure_schema(conn)
+        conn.execute(
+            "INSERT INTO store VALUES ('hobbyall','Hobbyall','https://hobbyall.in','HOBBYALL','INR',2,1)"
+        )
+        conn.execute("INSERT INTO store VALUES ('nistore','NI','https://nistore.in','WOOCOMMERCE','INR',2,1)")
+        conn.execute(
+            "INSERT INTO listing (store_id,sku,url,raw_title,platform,region,condition,first_seen,last_seen) "
+            "VALUES ('hobbyall','H1','https://hobbyall.in/1','Mario Kart','SWITCH','IN','NEW','t','t'),"
+            "('hobbyall','H2','https://hobbyall.in/2','Metroid (US)','SWITCH','US','NEW','t','t'),"
+            "('nistore','N1','https://nistore.in/1','Zelda','SWITCH','IN','NEW','t','t')"
+        )
+
+        db.ensure_schema(conn)
+
+        rows = {r["sku"]: r["region"] for r in conn.execute("SELECT sku, region FROM listing").fetchall()}
+        assert rows == {"H1": "JP", "H2": "US", "N1": "IN"}

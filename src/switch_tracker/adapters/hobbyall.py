@@ -16,7 +16,6 @@ from switch_tracker.core.models import (
     Platform,
     ProductKind,
     RawListing,
-    Region,
     StoreConfig,
 )
 from switch_tracker.core.parse import classify, infer_condition, infer_region, parse_price
@@ -105,7 +104,7 @@ class HobbyallAdapter:
             native_price=price,
             in_stock=in_stock,
             platform=platform,
-            region=infer_region(title, Region.IN),
+            region=infer_region(title, store.default_region),
             condition=infer_condition(context),
             image_url=image or None,
         )

@@ -15,6 +15,7 @@ from switch_tracker.core.models import (
     Failed,
     Ok,
     Platform,
+    Region,
     StoreConfig,
 )
 
@@ -47,7 +48,7 @@ def adapter() -> HobbyallAdapter:
     return HobbyallAdapter(PoliteClient(min_gap_s=0.0, timeout_s=5.0, backoff_base_s=0.01))
 
 
-def store_at(base: str) -> StoreConfig:
+def store_at(base: str, *, default_region: Region = Region.JP) -> StoreConfig:
     return StoreConfig(
         id="hobbyall",
         name="Hobbyall",
@@ -56,6 +57,7 @@ def store_at(base: str) -> StoreConfig:
         currency="INR",
         tier=2,
         enabled=True,
+        default_region=default_region,
     )
 
 
@@ -143,6 +145,19 @@ class TestFetching:
         base, recorder = server
         recorder.plan("/api/products", payload(product("PRD001", "Mario Kart World", platform="PS5")))
         assert isinstance(await adapter.fetch(store_at(base), NullSink()), Failed)
+
+    async def test_defaults_untagged_listings_to_store_default_region(self, adapter, server) -> None:
+        base, recorder = server
+        recorder.plan(
+            "/api/products",
+            payload(
+                product("PRD001", "Mario Kart World"),
+                product("PRD002", "Metroid Prime 4 (US)"),
+            ),
+        )
+        result = await adapter.fetch(store_at(base, default_region=Region.JP), NullSink())
+        assert isinstance(result, Ok)
+        assert [x.region for x in result.listings] == [Region.JP, Region.US]
 
 
 class TestFailures:

@@ -207,6 +207,7 @@ class TestHobbyall:
         assert store.kind is AdapterKind.HOBBYALL
         assert store.enabled is True
         assert store.base_url == "https://hobbyall.in"
+        assert store.default_region is Region.JP
         assert store.collections == ()
         assert store.search_urls == ()
 
