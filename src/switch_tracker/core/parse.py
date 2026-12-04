@@ -449,6 +449,9 @@ NOISE = _patterns(
     # Play-Asia, live: "Game Key Cart".
     r"\b(game[\s-]*)?key[\s-]*car[dt]\b",
     r"\bgame[\s-]*card\b",
+    # Unbracketed "Cart Only" / "Game Only" (pnpgamesonline: "... - Used - Cart Only").
+    # Before the "game"/"cart" rules below, or stripping those leaves a stray "only".
+    r"\b(?:cart|cartridge|game)\s+only\b",
     r"\b(video\s*)?game(s)?\b",
     r"\b(cartridge|cart|physical|standard|edition|editon|edtion|edn)\b",
     r"\b(pre[- ]?owned|used|new|sealed|import|brand\s*new|open\s*box)\b",

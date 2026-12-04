@@ -508,6 +508,39 @@ class TestImprovedMatching:
         )
         assert "deluxe" in match_key("Zelda Breath of the Wild Nintendo Switch - Deluxe Adventure Pack")
 
+    def test_guarded_comma_marketing_tail_after_switch_marker(self) -> None:
+        assert match_key(
+            "Animal Crossing New Horizons Switch 2 Edition Game Card, Nintendo Life Simulation, "
+            "Island Building, Online Co-Op, Cozy Adventure, Best Price"
+        ) == match_key("Animal Crossing: New Horizons Nintendo Switch 2 Edition")
+        assert match_key(
+            "LEGO Horizon Adventures Nintendo Switch Game, Open World Action Adventure, "
+            "Aloy Story Campaign, Co-Op Family Gameplay Experience"
+        ) == match_key("LEGO Horizon Adventures (Nintendo Switch)")
+        # Unbracketed Cart Only matches standard listing.
+        assert match_key("Sports Party \u2013 Switch \u2013 Used \u2013 Cart Only") == match_key(
+            "Sports Party - Nintendo Switch"
+        )
+        # Negative guards: real commas, compat lists, and edition/variant/partial-cart tails stay intact.
+        assert match_key("Pokemon: Let's Go, Eevee! (Nintendo Switch)") != match_key(
+            "Pokemon: Let's Go, Pikachu! (Nintendo Switch)"
+        )
+        assert match_key("Mario & Luigi: Brothership (Nintendo Switch)") == "mario luigi brothership"
+        assert match_key("Splatoon 3 for Nintendo Switch, Lite & OLED") == match_key(
+            "Splatoon 3 (Nintendo Switch)"
+        )
+        assert "roguelike" in match_key(
+            "Hades Switch Game Card, Roguelike Action RPG, Standard Edition, Best Price"
+        )
+        assert "bundle" in match_key(
+            "Marvel vs Capcom Fighting Collection Nintendo Switch Games, "
+            "Classic Arcade Fighting Bundle, Iconic Battles"
+        )
+        assert "only" in match_key(
+            "Borderlands Switch Game Card, Includes only Borderlands 1 Full Game, "
+            "Action Adventure, Best Price"
+        )
+
     def test_en_dash_preorder_ship_date_stripped_in_match_key(self) -> None:
         assert match_key(
             "Dread Delusion \u2013 Switch 2 PREORDER \u2013 ESTIMATED SHIP DATE MAR 31 2027"
