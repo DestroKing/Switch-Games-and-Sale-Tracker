@@ -2,7 +2,9 @@ import {
   $, esc, safeHref, num, inr, fmtDate, skeleton, importBadge, tags, priceCell, gameThumb,
 } from "./dom.js";
 import { api } from "./api.js";
-import { state, BLANK, shared, COLS, colsFor, filterParams, pageParams, queryString } from "./state.js";
+import {
+  state, BLANK, shared, COLS, colsFor, filterParams, pageParams, queryString, LAYOUT_STORAGE_KEY,
+} from "./state.js";
 import { watchedKeys, watchKey, watchButton, saveWatch, dropWatch, syncWatchButtons } from "./watchlist.js";
 import { openDrawer } from "./drawer.js";
 
@@ -58,6 +60,31 @@ export function paintChips() {
     ? chips.join("") + `<button type="button" class="linkish" id="clearAll">Clear all</button>`
     : "";
   syncMobileFiltersToggle();
+  syncQuickPills();
+}
+
+export function syncLayoutControls() {
+  const layoutEl = $("layout");
+  if (!layoutEl) return;
+  layoutEl.hidden = state.view !== "games";
+  layoutEl.querySelectorAll("button").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.v === state.layout))
+  );
+}
+
+export function syncQuickPills() {
+  const bar = $("quickPills");
+  if (!bar) return;
+  bar.hidden = state.view !== "games";
+  const active = {
+    india: state.shops === "INDIA",
+    switch2: state.platform === "SWITCH2",
+    new: state.condition === "NEW",
+    stock: Boolean(state.inStock),
+  };
+  bar.querySelectorAll("button[data-pill]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(Boolean(active[b.dataset.pill])));
+  });
 }
 
 export function syncMobileFiltersToggle() {
@@ -202,7 +229,7 @@ function gameRowHtml(g) {
         <div class="clamp"><button type="button" class="linkish name open-drawer"
           data-game="${esc(g.game)}" data-platform="${esc(g.platform)}"
           data-title="${esc(g.title)}" data-image="${esc(g.image_url || "")}"
-          data-best="${g.best_price ?? ""}" data-lowest="${g.lowest_ever ?? ""}"
+          data-best="${esc(g.best_price ?? "")}" data-lowest="${esc(g.lowest_ever ?? "")}"
           data-at-lowest="${g.at_lowest ? "1" : ""}"
           title="View price history and store offers">${esc(g.title)}</button><span class="meta">${
           g.platform === "SWITCH2" ? '<span class="tag sw2">Switch 2</span>' : ""}</span></div>
@@ -213,6 +240,47 @@ function gameRowHtml(g) {
       <td class="num game-offers">${offersLabel(g)}</td>
       <td class="game-watch">${watchButton(g.game, g.platform, watching)}</td>
     </tr>`;
+}
+
+function gameCardHtml(g) {
+  const watching = watchedKeys().has(watchKey(g.game, g.platform));
+  const lowestNote = !g.at_lowest && g.lowest_ever !== null && g.lowest_ever !== undefined &&
+    g.best_price !== null && g.lowest_ever < g.best_price
+    ? `<span class="game-card-lowest">lowest ${inr(g.lowest_ever)}</span>`
+    : "";
+  const extraTags =
+    (g.best_condition === "PRE_OWNED" ? '<span class="tag used">pre-owned</span>' : "") +
+    (g.best_region && g.best_region !== "IN" ? `<span class="tag">${esc(g.best_region)}</span>` : "");
+  const badges =
+    (g.platform === "SWITCH2" ? '<span class="tag sw2">Switch 2</span>' : "") +
+    (g.at_lowest ? '<span class="tag low">Lowest ever</span>' : "") +
+    (!g.best_in_stock ? '<span class="tag oos">Out of stock</span>' : "");
+  return `<article class="game-card${g.at_lowest ? " is-lowest" : ""}">
+      <button type="button" class="game-card-trigger open-drawer"
+        data-game="${esc(g.game)}" data-platform="${esc(g.platform)}"
+        data-title="${esc(g.title)}" data-image="${esc(g.image_url || "")}"
+        data-best="${esc(g.best_price ?? "")}" data-lowest="${esc(g.lowest_ever ?? "")}"
+        data-at-lowest="${g.at_lowest ? "1" : ""}"
+        title="View price history and store offers">
+        <div class="game-card-media">
+          ${gameThumb(g.image_url, g.title, "card-thumb")}
+          ${badges ? `<div class="game-card-badges">${badges}</div>` : ""}
+        </div>
+        <span class="game-card-title">${esc(g.title)}</span>
+      </button>
+      <div class="game-card-body">
+        <div class="game-card-price-row">
+          <span class="game-card-price">${inr(g.best_price)}</span>
+          ${lowestNote}
+        </div>
+        <div class="game-card-store">
+          <a href="${safeHref(g.best_url)}" target="_blank" rel="noopener">${esc(g.best_store)}</a>${
+            importBadge(g.ships_from_abroad)}${extraTags ? `<span class="meta">${extraTags}</span>` : ""}
+        </div>
+        <div class="game-card-meta">${offersLabel(g)}</div>
+      </div>
+      <div class="game-card-foot">${watchButton(g.game, g.platform, watching)}</div>
+    </article>`;
 }
 
 /** "312 games", or "Showing 100 of 312 games" only while there is more to load.
@@ -267,9 +335,15 @@ let searchSeq = 0;
 
 export async function search(append = false) {
   const seq = ++searchSeq;
+  const games = state.view === "games";
+  const isGrid = games && state.layout === "grid";
   if (!append) {
     syncMobileSort();
-    $("list").innerHTML = `<div class="tablewrap">${skeleton("skel-row", 12)}</div>`;
+    syncLayoutControls();
+    syncQuickPills();
+    $("list").innerHTML = isGrid
+      ? `<div class="games-grid">${skeleton("skel-card", 12)}</div>`
+      : `<div class="tablewrap">${skeleton("skel-row", 12)}</div>`;
     // Every filter, sort and view change ends here, so this one line keeps the
     // address bar bookmarkable. Replace, not push: back leaves the page rather
     // than stepping through every tick.
@@ -278,7 +352,6 @@ export async function search(append = false) {
     if (filterParams().toString() !== facetsKey) loadFacets().catch(() => { facetsKey = null; });
   }
 
-  const games = state.view === "games";
   let data;
   try {
     data = await api(`/api/${games ? "games" : "listings"}?` + queryString());
@@ -298,66 +371,88 @@ export async function search(append = false) {
   $("count").innerHTML = countLine(rows.length, data.total, games);
   paintChips();
 
-  const head = colsFor(state.view).map(headerCell).join("");
-  const rowHtml = games ? gameRowHtml : listingRowHtml;
-  const tableCls = games ? "table-games" : "table-listings";
-
-  // Appending paints ONLY the new rows, into the <tbody> that is already on
-  // screen. Reassigning innerHTML rebuilds every row including the ones you
-  // were reading, and the browser has no anchor left to hold, so the viewport
-  // snaps to the top -- which made "Load 100 more" cost you the scroll back.
-  const tbody = append ? $("list").querySelector("tbody") : null;
-  const first = tbody ? rows.length - data.rows.length : 0;
-  // Sorted by price, games you can buy come first in both directions, so the
-  // out-of-stock tail restarts the price order. Say so with ONE separator,
-  // placed by the first such row's index across everything loaded so far --
-  // so a "Load more" page can never add a second one.
-  // Priced rows only: unpriced games (no exchange rate yet) sort last of all,
-  // in stock or not, so they never start the out-of-stock block.
   const oosAt = games && state.sort === "price"
     ? rows.findIndex((r) => r.best_price !== null && !r.best_in_stock)
     : -1;
-  const body = rows.slice(first).map((r, i) =>
-    (first + i === oosAt
-      // A td, not a th: every th is position:sticky in app.css. Not
-      // tr.detail either: collapsing the row above would delete it.
-      ? `<tr class="oos-sep"><td colspan="${colsFor(state.view).length}" class="muted">` +
-        `<b>Out of stock everywhere</b> — sorted by price again below</td></tr>`
-      : "") + rowHtml(r)).join("");
-
   const more = rows.length < data.total
     ? `<button class="more" id="more">Load ${Math.min(100, data.total - rows.length)} more</button>`
     : "";
 
-  if (tbody) {
-    // Read focus BEFORE the old button is removed: someone who reached it by
-    // keyboard must not be dropped onto <body>. preventScroll, because
-    // restoring focus would otherwise scroll past the rows just loaded.
-    const refocus = document.activeElement && document.activeElement.id === "more";
-    tbody.insertAdjacentHTML("beforeend", body);
-    const stale = $("more");
-    if (stale) stale.remove();
-    if (more) $("list").insertAdjacentHTML("beforeend", more);
-    if (refocus && $("more")) $("more").focus({ preventScroll: true });
+  if (isGrid) {
+    const grid = append ? $("list").querySelector(".games-grid") : null;
+    const first = grid ? rows.length - data.rows.length : 0;
+    const body = rows.slice(first).map((r, i) =>
+      (first + i === oosAt
+        ? `<div class="oos-sep-grid muted"><b>Out of stock everywhere</b> — sorted by price again below</div>`
+        : "") + gameCardHtml(r)).join("");
+    if (grid) {
+      const refocus = document.activeElement && document.activeElement.id === "more";
+      grid.insertAdjacentHTML("beforeend", body);
+      const stale = $("more");
+      if (stale) stale.remove();
+      if (more) $("list").insertAdjacentHTML("beforeend", more);
+      if (refocus && $("more")) $("more").focus({ preventScroll: true });
+    } else {
+      $("list").innerHTML = rows.length
+        ? `<div class="games-grid">${body}</div>${more}`
+        : `<div class="empty"><b>Nothing matches those filters</b>
+           Try clearing one — the chips above show what is currently narrowing the list.</div>`;
+    }
   } else {
-    $("list").innerHTML = rows.length
-      ? `<div class="tablewrap"><table class="${tableCls}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`
-      : `<div class="empty"><b>Nothing matches those filters</b>
-         Try clearing one — the chips above show what is currently narrowing the list.</div>`;
+    const head = colsFor(state.view).map(headerCell).join("");
+    const rowHtml = games ? gameRowHtml : listingRowHtml;
+    const tableCls = games ? "table-games" : "table-listings";
 
-    // Bound on a full paint only. On append these buttons keep the DOM nodes
-    // they already have, so binding again would fire one sort click twice.
-    $("list").querySelectorAll("button.sort").forEach((button) => {
-      button.addEventListener("click", () => {
-        const key = button.dataset.sort;
-        // Re-query the SERVER. Re-sorting the rows already on screen would sort
-        // a subset and present it as the whole answer.
-        state.dir = state.sort === key && state.dir === "asc" ? "desc" : "asc";
-        state.sort = key;
-        state.offset = 0;
-        search();
+    // Appending paints ONLY the new rows, into the <tbody> that is already on
+    // screen. Reassigning innerHTML rebuilds every row including the ones you
+    // were reading, and the browser has no anchor left to hold, so the viewport
+    // snaps to the top -- which made "Load 100 more" cost you the scroll back.
+    const tbody = append ? $("list").querySelector("tbody") : null;
+    const first = tbody ? rows.length - data.rows.length : 0;
+    // Sorted by price, games you can buy come first in both directions, so the
+    // out-of-stock tail restarts the price order. Say so with ONE separator,
+    // placed by the first such row's index across everything loaded so far --
+    // so a "Load more" page can never add a second one.
+    // Priced rows only: unpriced games (no exchange rate yet) sort last of all,
+    // in stock or not, so they never start the out-of-stock block.
+    const body = rows.slice(first).map((r, i) =>
+      (first + i === oosAt
+        // A td, not a th: every th is position:sticky in app.css. Not
+        // tr.detail either: collapsing the row above would delete it.
+        ? `<tr class="oos-sep"><td colspan="${colsFor(state.view).length}" class="muted">` +
+          `<b>Out of stock everywhere</b> — sorted by price again below</td></tr>`
+        : "") + rowHtml(r)).join("");
+
+    if (tbody) {
+      // Read focus BEFORE the old button is removed: someone who reached it by
+      // keyboard must not be dropped onto <body>. preventScroll, because
+      // restoring focus would otherwise scroll past the rows just loaded.
+      const refocus = document.activeElement && document.activeElement.id === "more";
+      tbody.insertAdjacentHTML("beforeend", body);
+      const stale = $("more");
+      if (stale) stale.remove();
+      if (more) $("list").insertAdjacentHTML("beforeend", more);
+      if (refocus && $("more")) $("more").focus({ preventScroll: true });
+    } else {
+      $("list").innerHTML = rows.length
+        ? `<div class="tablewrap"><table class="${tableCls}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`
+        : `<div class="empty"><b>Nothing matches those filters</b>
+           Try clearing one — the chips above show what is currently narrowing the list.</div>`;
+
+      // Bound on a full paint only. On append these buttons keep the DOM nodes
+      // they already have, so binding again would fire one sort click twice.
+      $("list").querySelectorAll("button.sort").forEach((button) => {
+        button.addEventListener("click", () => {
+          const key = button.dataset.sort;
+          // Re-query the SERVER. Re-sorting the rows already on screen would sort
+          // a subset and present it as the whole answer.
+          state.dir = state.sort === key && state.dir === "asc" ? "desc" : "asc";
+          state.sort = key;
+          state.offset = 0;
+          search();
+        });
       });
-    });
+    }
   }
 
   // Always rebound: this button is recreated on every paint, appended or not.
@@ -437,6 +532,7 @@ export function clearFilters() {
   for (const g of ["platform", "condition", "shops"]) {
     $(g).querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(i === 0)));
   }
+  syncQuickPills();
 }
 
 export function resetAll() {
@@ -477,6 +573,8 @@ export function showGame(game, platform, title) {
 export function initCatalog() {
   syncMobileSort();
   syncMobileFiltersToggle();
+  syncLayoutControls();
+  syncQuickPills();
   const filtersToggle = $("mobileFiltersToggle");
   const filtersDrawer = $("toolbarFilters");
   if (filtersToggle && filtersDrawer) {
@@ -620,6 +718,42 @@ export function initCatalog() {
 
   document.querySelectorAll("[data-clear]").forEach((button) => {
     button.addEventListener("click", () => { clearFilter(button.dataset.clear); rerun(); });
+  });
+
+  $("layout")?.addEventListener("click", (e) => {
+    const button = e.target.closest("button[data-v]");
+    if (!button || button.dataset.v === state.layout) return;
+    state.layout = button.dataset.v === "grid" ? "grid" : "table";
+    try {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, state.layout);
+    } catch { /* ignore storage errors in restricted contexts */ }
+    syncLayoutControls();
+    rerun();
+  });
+
+  $("quickPills")?.addEventListener("click", (e) => {
+    const button = e.target.closest("button[data-pill]");
+    if (!button) return;
+    const pill = button.dataset.pill;
+    const syncSeg = (id, val) => {
+      $(id)?.querySelectorAll("button").forEach((b) =>
+        b.setAttribute("aria-pressed", String(b.dataset.v === val))
+      );
+    };
+    if (pill === "india") {
+      state.shops = state.shops === "INDIA" ? "" : "INDIA";
+      syncSeg("shops", state.shops);
+    } else if (pill === "switch2") {
+      state.platform = state.platform === "SWITCH2" ? "" : "SWITCH2";
+      syncSeg("platform", state.platform);
+    } else if (pill === "new") {
+      state.condition = state.condition === "NEW" ? "" : "NEW";
+      syncSeg("condition", state.condition);
+    } else if (pill === "stock") {
+      state.inStock = !state.inStock;
+      $("stock").checked = state.inStock;
+    }
+    rerun();
   });
 
   $("stock").addEventListener("change", (e) => { state.inStock = e.target.checked; rerun(); });

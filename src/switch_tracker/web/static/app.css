@@ -1,9 +1,9 @@
 /* =============================================================================
-   Switch cartridge prices — design system
+   SwitchDeals India — design system
 
-   A DESKTOP UTILITY, not a marketing page. Every rule below serves scanning a
-   few thousand rows of price data quickly. Density is the feature; whitespace
-   is spent where it buys grouping, not atmosphere.
+   A fast, scannable price-tracking utility. Midnight-Indigo dark theme by
+   default with a crisp light theme option, subtle Joy-Con atmosphere, and
+   WCAG 2.2 AA contrast across both themes.
 
    Organised as: tokens -> reset -> primitives -> components -> layout.
    One methodology throughout: element selectors for primitives, single-class
@@ -11,74 +11,65 @@
    ========================================================================== */
 
 :root {
-  /* --- Surface ramp -------------------------------------------------------
-     Four steps, each a real elevation, not decoration. Backgrounds get darker
-     going DOWN (sunken inputs/console) and lighter going UP (raised rows,
-     popovers), which is how a physical stack reads under one light source. */
-  --bg: #0f1115;
-  --bg-sunken: #0a0c10;
-  --surface: #161920;
-  --surface-raised: #1c2029;
-  --surface-hover: #212632;
+  color-scheme: dark;
+  /* --- Surface ramp (Midnight-Indigo dark default) ------------------------ */
+  --bg: #0b0f1a;
+  --bg-sunken: #070a12;
+  --surface: #121829;
+  --surface-2: #192138;
+  --surface-raised: var(--surface-2);
+  --surface-hover: #212c49;
 
-  /* --- Lines --------------------------------------------------------------
-     Two weights only. `--line` separates rows; `--line-strong` separates
-     REGIONS. A single border colour everywhere flattens the hierarchy. */
-  --line: #242934;
-  --line-strong: #323847;
-  /* The border that makes an INTERACTIVE element identifiable, kept separate
-     from the two above because WCAG treats the two cases differently: 1.4.11
-     requires 3:1 for "visual information required to identify user interface
-     components", and nothing at all for a decorative divider. A button's fill
-     only reaches 1.16:1 against the page and an input's 1.04:1, so on this
-     palette the border IS the boundary and has to carry that contrast alone.
-     3.52:1 on --bg, 3.28:1 on --surface, 3.04:1 on --surface-raised. */
-  --line-control: #606a88;
+  /* --- Lines -------------------------------------------------------------- */
+  --line: #232d48;
+  --line-strong: #324066;
+  /* WCAG 1.4.11 >= 3:1 UI component boundary on --bg, --surface, --surface-2 */
+  --line-control: #6575a3;
+  --line-control-hover: #8394c4;
 
-  /* --- Text ---------------------------------------------------------------
-     Three levels. All three are checked against --surface (#161920):
-     ink 13.7:1, ink-2 7.2:1, ink-3 4.6:1 — every one clears WCAG AA 4.5:1 for
-     body text. --ink-3 is the floor and is never used below 12px. */
-  --ink: #e8ebf2;
-  --ink-2: #a8b0c0;
-  /* 4.5:1 is checked against the LIGHTEST surface this sits on, not the page.
-     The previous value cleared 4.63:1 on --surface (table body) but only
-     4.29:1 on --surface-raised -- which is exactly where column headers,
-     filter popovers and chips put it. Measured, not estimated. */
-  --ink-3: #7f899f;
+  /* --- Text (all >= 4.5:1 against --surface and --surface-2) -------------- */
+  --ink: #edf1fa;
+  --ink-2: #aeb8d0;
+  --ink-3: #8a96b5;
 
-  /* --- Accent -------------------------------------------------------------
-     A single restrained red, kept deliberately separate from the semantic
-     colours below so a "success green" never sits next to a "brand green".
-     Nintendo-adjacent by hue only: this is a desaturated signal red at a
-     darker value than Nintendo's #E60012, used for ONE primary action per
-     screen rather than as decoration. */
-  --accent: #d92d3c;
-  --accent-hover: #e8404e;
+  /* --- Accent ------------------------------------------------------------- */
+  --accent: #d91e2e;
+  --accent-hover: #e02a39;
   --accent-ink: #ffffff;
 
-  /* --- Semantic -----------------------------------------------------------
-     Status meaning only. Each is paired in the UI with a glyph and a text
-     label, never carrying meaning alone (WCAG 1.4.1). */
+  /* --- Semantic ----------------------------------------------------------- */
   --ok: #4cc76a;
-  --ok-bg: #122a19;
-  --warn: #e0a72e;
-  --warn-bg: #2b2210;
-  --bad: #f2555f;
-  --bad-bg: #2e1418;
+  --ok-bg: #102a1d;
+  --warn: #f0b429;
+  --warn-bg: #2a200d;
+  --bad: #fb6a75;
+  --bad-bg: #2e131b;
   --info: #58a6ff;
-  --info-bg: #11233c;
+  --info-bg: #102442;
+  --sw2: var(--info);
+  --sw2-bg: var(--info-bg);
 
-  /* --- Price direction ----------------------------------------------------
-     Named for MEANING, not hue: on a price tracker "down" is good news, which
-     is the opposite of a stock ticker in some locales. Aliasing them here
-     means the table never has to know which colour that is. */
+  --notice-info-border: #23406a;
+  --notice-warn-border: #4a3a12;
+  --notice-error-border: #57222a;
+
+  /* --- Price direction ---------------------------------------------------- */
   --drop: var(--ok);
   --rise: var(--bad);
 
-  /* --- Spacing: 4px base ---------------------------------------------------
-     Every margin, padding and gap comes from this scale. A raw pixel value
-     duplicating one of these is a bug; a step nothing uses is dead weight. */
+  /* --- Atmosphere & Elevation --------------------------------------------- */
+  --topbar-bg: rgba(11, 15, 26, 0.85);
+  --body-glow:
+    radial-gradient(ellipse 60% 340px at 15% -60px, rgba(230, 0, 18, 0.10), transparent 70%),
+    radial-gradient(ellipse 60% 340px at 85% -60px, rgba(10, 185, 230, 0.10), transparent 70%);
+  --joy-left: #e60012;
+  --joy-right: #0ab9e6;
+  --joy-stick: #ffffff;
+  --card-shadow: 0 2px 10px rgb(0 0 0 / 0.28);
+  --card-shadow-hover: 0 8px 24px rgb(0 0 0 / 0.44);
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.48);
+
+  /* --- Spacing: 4px base -------------------------------------------------- */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -86,9 +77,7 @@
   --s5: 24px;
   --s6: 32px;
 
-  /* --- Type: 1.15 ratio from a 13px base ----------------------------------
-     A tight ratio on purpose. A dense table needs its label/body/heading steps
-     close enough that six of them fit on screen without any one shouting. */
+  /* --- Type --------------------------------------------------------------- */
   --t-micro: 10.5px;
   --t-label: 11.5px;
   --t-sm: 12.5px;
@@ -97,30 +86,68 @@
   --t-lg: 18px;
 
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  /* Monospace for every NUMBER that gets compared down a column, not just for
-     code. Tabular figures are what make a price column scannable. */
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
-  /* --- Radius -------------------------------------------------------------
-     Two steps, tied to element size rather than applied uniformly: small
-     controls and tags get sm, panels and tables get md. */
+  /* --- Radius ------------------------------------------------------------- */
   --r-sm: 4px;
   --r-md: 6px;
 
-  /* --- Motion -------------------------------------------------------------
-     Short. This is a tool; transitions acknowledge input, they do not perform.
-     ease-out for anything appearing, which reads as arriving rather than
-     accelerating away. */
+  /* --- Motion ------------------------------------------------------------- */
   --dur: 120ms;
   --ease: cubic-bezier(0.2, 0, 0.2, 1);
 
-  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45);
-
-  /* Height of the sticky topbar, and of the chrome above a table (toolbar,
-     chips, section head). Tables size their scroll viewport against these so
-     the header row stays on screen without guessing at pixel offsets. */
   --topbar-h: 56px;
   --table-chrome: 180px;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6fb;
+  --bg-sunken: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #eaedf6;
+  --surface-raised: var(--surface-2);
+  --surface-hover: #dfe5f2;
+
+  --line: #dce2ee;
+  --line-strong: #c5cedf;
+  --line-control: #6b7690;
+  --line-control-hover: #47526b;
+
+  --ink: #111827;
+  --ink-2: #4b5563;
+  /* Checked against --surface-2 (#eaedf6): 5.03:1 (clears WCAG AA 4.5:1) */
+  --ink-3: #596579;
+
+  --accent: #d91c2b;
+  --accent-hover: #be1624;
+  --accent-ink: #ffffff;
+
+  --ok: #065f46;
+  --ok-bg: #e6f9f0;
+  --warn: #92400e;
+  --warn-bg: #fef3c7;
+  --bad: #b91c1c;
+  --bad-bg: #fee2e2;
+  --info: #1d4ed8;
+  --info-bg: #dbeafe;
+  --sw2: #1d4ed8;
+  --sw2-bg: #dbeafe;
+
+  --notice-info-border: #93c5fd;
+  --notice-warn-border: #f59e0b;
+  --notice-error-border: #f87171;
+
+  --topbar-bg: rgba(244, 246, 251, 0.88);
+  --body-glow:
+    radial-gradient(ellipse 60% 300px at 15% -60px, rgba(217, 28, 43, 0.06), transparent 70%),
+    radial-gradient(ellipse 60% 300px at 85% -60px, rgba(29, 78, 216, 0.06), transparent 70%);
+  --joy-left: #d91c2b;
+  --joy-right: #0284c7;
+  --joy-stick: #ffffff;
+  --card-shadow: 0 1px 3px rgb(15 23 42 / 0.07), 0 1px 2px rgb(15 23 42 / 0.04);
+  --card-shadow-hover: 0 8px 20px rgb(15 23 42 / 0.11), 0 2px 6px rgb(15 23 42 / 0.06);
+  --shadow-pop: 0 10px 28px rgb(15 23 42 / 0.14);
 }
 
 /* ============================================================ reset + base */
@@ -129,10 +156,13 @@
 
 body {
   margin: 0;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: var(--body-glow);
+  background-repeat: no-repeat;
   color: var(--ink);
   font: var(--t-base)/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
 }
 
 /* ONE focus treatment for the whole app, defined once and never turned off.
@@ -183,7 +213,7 @@ button {
   white-space: nowrap;
   transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
-button:hover:not(:disabled) { background: var(--surface-hover); border-color: #414a5e; }
+button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--line-control-hover); }
 button:active:not(:disabled) { transform: translateY(0.5px); }
 button:disabled { opacity: 0.4; cursor: not-allowed; }
 
@@ -252,25 +282,28 @@ input[type="checkbox"] {
 
 .topbar {
   position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: var(--s4);
+  display: flex; align-items: center; gap: var(--s3);
   padding: var(--s3) var(--s5);
-  background: color-mix(in srgb, var(--bg) 92%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--topbar-bg);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line-strong);
 }
 .topbar h1 {
   font-size: var(--t-lg); font-weight: 700; margin: 0;
   letter-spacing: -0.02em; white-space: nowrap;
 }
-/* A 3px accent rule rather than a logo. It is the only purely decorative mark
-   in the interface, and it earns its place by anchoring the title block. */
-.brand { display: flex; align-items: center; gap: var(--s3); }
-.brand::before {
-  content: ""; width: 3px; height: 20px; border-radius: 2px;
-  background: var(--accent); flex: none;
-}
+.brand { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.brand-mark { flex: none; display: block; }
+.brand-mark .joy-left { fill: var(--joy-left); }
+.brand-mark .joy-right { fill: var(--joy-right); }
+.brand-mark .joy-stick { fill: var(--joy-stick); }
 .topbar .spacer { flex: 1 1 auto; }
 .topbar .stamp { color: var(--ink-3); font-size: var(--t-sm); white-space: nowrap; }
+.theme-toggle {
+  font-size: var(--t-sm); padding: 6px var(--s3);
+  background: var(--surface); border-color: var(--line-control); color: var(--ink);
+  border-radius: 999px;
+}
 
 .wrap { max-width: 1600px; margin: 0 auto; padding: var(--s4) var(--s5) var(--s6); }
 
@@ -288,7 +321,7 @@ body[data-admin="false"] .site-footer { order: 5; }
 .section { margin-top: var(--s5); }
 .section:first-child { margin-top: 0; }
 .section-head {
-  display: flex; align-items: baseline; gap: var(--s3);
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3);
   margin-bottom: var(--s3); padding-bottom: var(--s2);
   border-bottom: 1px solid var(--line);
 }
@@ -506,6 +539,7 @@ body[data-admin="false"] .site-footer { order: 5; }
 /* Segmented control: one visible group where exactly one option is active.
    aria-pressed carries the state; the background only reflects it. */
 .seg { display: inline-flex; border: 1px solid var(--line-control); border-radius: var(--r-md); overflow: hidden; }
+.seg[hidden] { display: none; }
 .seg button {
   border: 0; border-radius: 0; background: transparent; color: var(--ink-2);
   padding: var(--s2) var(--s3); font-size: var(--t-sm);
@@ -556,6 +590,28 @@ body[data-admin="false"] .site-footer { order: 5; }
   font: 600 var(--t-base)/1 var(--font); border-radius: var(--r-sm);
 }
 .chip button:hover { color: var(--bad); background: none; }
+
+/* Quick-filter preset pills (Games view). */
+.quick-pills {
+  display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center;
+  margin-bottom: var(--s3);
+}
+.quick-pills[hidden] { display: none; }
+.pill {
+  display: inline-flex; align-items: center; gap: var(--s1);
+  border-radius: 999px; padding: 5px var(--s3);
+  font-size: var(--t-sm); font-weight: 500;
+  background: var(--surface); border: 1px solid var(--line-control);
+  color: var(--ink-2);
+}
+.pill:hover:not(:disabled) {
+  background: var(--surface-hover); color: var(--ink);
+  border-color: var(--line-control-hover);
+}
+.pill[aria-pressed="true"] {
+  background: var(--info-bg); border-color: var(--info);
+  color: var(--info); font-weight: 600;
+}
 
 .count { color: var(--ink-3); font-size: var(--t-sm); margin-bottom: var(--s2); }
 .count b { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -661,7 +717,7 @@ tr.is-deal td:first-child { box-shadow: inset 3px 0 0 var(--drop); }
   background: var(--line); color: var(--ink-2); white-space: nowrap;
   text-transform: uppercase; letter-spacing: 0.04em;
 }
-.tag.sw2 { background: var(--info-bg); color: var(--info); }
+.tag.sw2 { background: var(--sw2-bg); color: var(--sw2); }
 .tag.used { background: var(--warn-bg); color: var(--warn); }
 .tag.fx { background: var(--warn-bg); color: var(--warn); }
 .tag.import { background: var(--warn-bg); color: var(--warn); margin-left: var(--s1); cursor: help; }
@@ -675,11 +731,11 @@ tr.is-deal td:first-child { box-shadow: inset 3px 0 0 var(--drop); }
   font-size: var(--t-base); border: 1px solid;
 }
 .notice::before { font: 600 var(--t-base)/1.5 var(--mono); flex: none; }
-.notice.info { background: var(--info-bg); border-color: #23406a; color: var(--ink); }
+.notice.info { background: var(--info-bg); border-color: var(--notice-info-border); color: var(--ink); }
 .notice.info::before { content: "i"; color: var(--info); }
-.notice.warn { background: var(--warn-bg); border-color: #4a3a12; color: var(--ink); }
+.notice.warn { background: var(--warn-bg); border-color: var(--notice-warn-border); color: var(--ink); }
 .notice.warn::before { content: "▲"; color: var(--warn); }
-.notice.error { background: var(--bad-bg); border-color: #57222a; color: var(--ink); }
+.notice.error { background: var(--bad-bg); border-color: var(--notice-error-border); color: var(--ink); }
 .notice.error::before { content: "✕"; color: var(--bad); }
 .notice b { font-weight: 600; }
 
@@ -810,10 +866,14 @@ button.watch[aria-pressed="true"] { color: var(--warn); }
   padding: var(--s2) var(--s3);
   background: var(--surface); border: 1px solid var(--line);
   border-left: 3px solid var(--drop); border-radius: var(--r-md);
+  box-shadow: var(--card-shadow);
   text-decoration: none;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 .drop-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--card-shadow-hover);
   background: var(--surface-hover); border-color: var(--line-strong);
   border-left-color: var(--drop); text-decoration: none;
 }
@@ -861,8 +921,133 @@ button.watch[aria-pressed="true"] { color: var(--warn); }
   border: 1px solid var(--line); display: inline-flex;
   align-items: center; justify-content: center;
 }
-.game-thumb { width: 32px; height: 42px; margin-top: 1px; }
+.game-thumb {
+  width: 38px; height: 50px; margin-top: 1px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.24);
+}
 .drawer-thumb { width: 56px; height: 74px; border-radius: var(--r-md); }
+.card-thumb {
+  width: 100%; height: 100%; border: 0; border-radius: 0;
+  display: flex;
+}
+.card-thumb .thumb-mono { font-size: 26px; }
+
+/* ======================================================== games grid view */
+
+.games-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: var(--s3);
+}
+.skel-card { height: 310px; border-radius: var(--r-md); }
+.oos-sep-grid {
+  grid-column: 1 / -1;
+  padding: var(--s2) var(--s3);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  font-size: var(--t-sm);
+}
+.game-card {
+  display: flex; flex-direction: column; min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  box-shadow: var(--card-shadow);
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+.game-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--card-shadow-hover);
+  border-color: var(--line-strong);
+}
+.game-card.is-lowest { border-top: 3px solid var(--ok); }
+.game-card-trigger {
+  display: flex; flex-direction: column; width: 100%;
+  padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: inherit;
+  text-align: left; white-space: normal; cursor: pointer;
+}
+.game-card-trigger:hover:not(:disabled) {
+  background: transparent; border-color: transparent;
+}
+.game-card-trigger:hover .game-card-title {
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.game-card-trigger:focus-visible { outline-offset: -2px; }
+.game-card-media {
+  position: relative; width: 100%; aspect-ratio: 3 / 4;
+  background: var(--surface-raised); overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.game-card-badges {
+  position: absolute; left: var(--s2); right: var(--s2); top: var(--s2);
+  display: flex; flex-wrap: wrap; gap: var(--s1); pointer-events: none;
+}
+.game-card-badges .tag {
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+}
+.game-card-title {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
+  padding: var(--s2) var(--s3) 0;
+  font-size: var(--t-base); font-weight: 600; line-height: 1.35;
+  color: var(--ink);
+  min-height: calc(var(--s2) + 2.7em);
+}
+.game-card-body {
+  display: flex; flex-direction: column; gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  flex: 1 1 auto; min-width: 0;
+}
+.game-card-price-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s2);
+}
+.game-card-price {
+  font: 700 var(--t-lg)/1.1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.game-card-lowest {
+  font: 400 var(--t-label)/1.2 var(--mono);
+  color: var(--ink-3);
+}
+.game-card-store {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1);
+  font-size: var(--t-sm); color: var(--ink-2); min-width: 0;
+}
+.game-card-store a {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.game-card-store .tag.import { margin-left: 0; }
+.game-card-store .meta { display: inline-flex; flex-wrap: wrap; gap: var(--s1); }
+.game-card-meta {
+  font: 400 var(--t-label)/1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.game-card-foot {
+  padding: var(--s2) var(--s3);
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+.game-card-foot button.watch {
+  width: 100%; display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--t-sm);
+}
+
+/* ============================================================ back to top */
+
+.back-to-top {
+  position: fixed; right: var(--s4); bottom: var(--s4); z-index: 25;
+  border-radius: 999px; padding: var(--s2) var(--s3);
+  background: var(--surface); border: 1px solid var(--line-control);
+  color: var(--ink); font-size: var(--t-sm); font-weight: 600;
+  box-shadow: var(--card-shadow-hover);
+}
+.back-to-top[hidden] { display: none; }
 .thumb-img {
   width: 100%; height: 100%; object-fit: cover; display: block;
 }
@@ -960,6 +1145,9 @@ dialog.game-drawer::backdrop {
   border-top: 2.5px solid var(--series-color, var(--info));
 }
 .legend-swatch.is-import { border-top-style: dashed; }
+.chart-line { stroke: var(--series-color, var(--info)); }
+.chart-dot { fill: var(--series-color, var(--info)); stroke: var(--series-color, var(--info)); }
+.chart-dot.is-oos { fill: var(--bg); }
 .series-0 { --series-color: #58a6ff; }
 .series-1 { --series-color: #4cc76a; }
 .series-2 { --series-color: #e0a72e; }
@@ -968,6 +1156,14 @@ dialog.game-drawer::backdrop {
 .series-5 { --series-color: #2dd4bf; }
 .series-6 { --series-color: #fb923c; }
 .series-7 { --series-color: #f472b6; }
+:root[data-theme="light"] .series-0 { --series-color: #1d4ed8; }
+:root[data-theme="light"] .series-1 { --series-color: #047857; }
+:root[data-theme="light"] .series-2 { --series-color: #b45309; }
+:root[data-theme="light"] .series-3 { --series-color: #b91c1c; }
+:root[data-theme="light"] .series-4 { --series-color: #7e22ce; }
+:root[data-theme="light"] .series-5 { --series-color: #0f766e; }
+:root[data-theme="light"] .series-6 { --series-color: #c2410c; }
+:root[data-theme="light"] .series-7 { --series-color: #be185d; }
 .legend-name {
   flex: 1 1 auto; min-width: 0; color: var(--ink-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1151,8 +1347,16 @@ dialog.game-drawer::backdrop {
 
   dialog.game-drawer { width: 100vw; border-left: 0; }
   .mobile-sort { display: inline-block; font-size: var(--t-sm); flex: 1 1 auto; min-width: 0; max-width: 100%; }
+
+  .games-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); }
+  .game-card-title { padding: var(--s2) var(--s2) 0; font-size: var(--t-sm); }
+  .game-card-body { padding: var(--s2); }
+  .game-card-price { font-size: var(--t-md); }
+  .game-card-foot { padding: var(--s1) var(--s2); }
+  .back-to-top { right: var(--s3); bottom: var(--s3); }
 }
 @media (max-width: 560px) {
+  .topbar h1 { font-size: 16px; }
   .strip { grid-template-columns: 1fr; }
   /* The popover is wider than the screen here (measured 446px at 390px), so
      anchor it to the viewport edges instead of its button. */

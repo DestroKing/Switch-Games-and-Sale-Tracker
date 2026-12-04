@@ -23,8 +23,10 @@ export const BLANK = {
   offset: 0,
 };
 
-// `view` lives outside BLANK: "Reset all" clears filters, not which view you chose.
-export const state = { ...BLANK, region: [], store: [], view: "games" };
+export const LAYOUT_STORAGE_KEY = "switch-tracker:layout";
+
+// `view` and `layout` live outside BLANK: "Reset all" clears filters, not view/layout.
+export const state = { ...BLANK, region: [], store: [], view: "games", layout: "table" };
 
 /** Cross-module runtime caches shared between boot, movers, and catalog. */
 export const shared = {
@@ -103,6 +105,7 @@ export function pageParams() {
     p.set("dir", state.dir);
   }
   if (state.view !== "games") p.set("view", state.view);
+  if (state.view === "games" && state.layout === "grid") p.set("layout", "grid");
   return p;
 }
 
@@ -145,6 +148,21 @@ export function readUrl() {
   if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
     state.sort = "price";
     state.dir = "asc";
+  }
+  let savedLayout = "";
+  try {
+    savedLayout = localStorage.getItem(LAYOUT_STORAGE_KEY) || "";
+  } catch { /* ignore storage errors in restricted contexts */ }
+  const urlLayout = p.get("layout");
+  state.layout = urlLayout === "grid" || urlLayout === "table"
+    ? urlLayout
+    : (savedLayout === "grid" ? "grid" : "table");
+  const layoutEl = $("layout");
+  if (layoutEl) {
+    layoutEl.hidden = state.view !== "games";
+    layoutEl.querySelectorAll("button").forEach((b) =>
+      b.setAttribute("aria-pressed", String(b.dataset.v === state.layout))
+    );
   }
 }
 
