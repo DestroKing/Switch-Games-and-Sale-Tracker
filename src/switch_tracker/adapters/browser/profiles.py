@@ -524,8 +524,8 @@ PROFILES: dict[str, StoreProfile] = {
         ready="article.theme-product-box-content",
     ),
     "playhq": StoreProfile(
-        # Confirmed live on /brands/nintendo (~22 items across 2 Load-more clicks,
-        # well below ProductivityTracker's append-pagination dilution threshold).
+        # Confirmed live on /brands/nintendo (~30 items loaded via infinite scroll
+        # + optional Load-more button; scroll_passes pulls all batches in cleanly).
         card=("a.ez-product-card",),
         title=("h3", "h2", "p.font-medium", "p"),
         price=("p.font-semibold", "strong"),
@@ -533,6 +533,8 @@ PROFILES: dict[str, StoreProfile] = {
         out_of_stock=(":has-text('Out of Stock')", ":has-text('Sold Out')"),
         platform_hint=Platform.SWITCH,
         ready="a.ez-product-card",
+        scroll_passes=6,
+        scroll_settle_ms=800,
         next_page=("button:has-text('Load more')",),
     ),
     "gamestrade": StoreProfile(

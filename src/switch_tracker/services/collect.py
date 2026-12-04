@@ -276,9 +276,10 @@ class CollectService:
     def _persist(self, run_id: int, store: StoreConfig, listings: Sequence[RawListing]) -> int:
         """Upsert the listing, ALWAYS append a price point.
 
-        first_seen and image_url are deliberately left alone on conflict: the
-        first is a fact about when this listing appeared, and overwriting it
-        every run would erase it.
+        first_seen is deliberately left alone on conflict: it is a fact about
+        when this listing appeared, and overwriting it every run would erase it.
+        image_url is filled/refreshed when the new scrape carries a non-empty
+        URL, but an empty/None image_url never wipes an existing cover.
         """
         now = now_iso()
         saved = 0
@@ -320,12 +321,14 @@ class CollectService:
                 if existing_by_url is not None:
                     row = self._conn.execute(
                         "UPDATE listing SET sku=?, raw_title=?, platform=?, condition=?, "
+                        "image_url=COALESCE(NULLIF(TRIM(?), ''), image_url), "
                         "last_seen=? WHERE id=? RETURNING id",
                         (
                             item.sku,
                             item.title,
                             str(item.platform),
                             str(item.condition),
+                            item.image_url,
                             now,
                             existing_by_url["id"],
                         ),
@@ -338,6 +341,7 @@ class CollectService:
                         "ON CONFLICT(store_id, sku) DO UPDATE SET url=excluded.url, "
                         "raw_title=excluded.raw_title, platform=excluded.platform, "
                         "region=excluded.region, condition=excluded.condition, "
+                        "image_url=COALESCE(NULLIF(TRIM(excluded.image_url), ''), listing.image_url), "
                         "last_seen=excluded.last_seen RETURNING id",
                         (
                             store.id,
