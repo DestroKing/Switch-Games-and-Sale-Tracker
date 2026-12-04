@@ -5,10 +5,11 @@ from __future__ import annotations
 import sqlite3
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
 
 from switch_tracker import selection
-from switch_tracker.web import queries
+from switch_tracker.web import cache, queries
 from switch_tracker.web.deps import get_conn
 
 #: FastAPI's Annotated form. The bare Depends()-in-default idiom is a mutable
@@ -19,22 +20,23 @@ router = APIRouter(prefix="/api", tags=["data"])
 
 
 @router.get("/summary")
-def summary(conn: Conn) -> dict[str, int]:
-    return queries.summary(conn)
+def summary(request: Request, conn: Conn) -> Response:
+    return cache.cached_json(request, conn, "/api/summary", lambda: queries.summary(conn))
 
 
 @router.get("/health")
-def health(conn: Conn) -> dict[str, object]:
-    return queries.health(conn)
+def health(request: Request, conn: Conn) -> Response:
+    return cache.cached_json(request, conn, "/api/health", lambda: queries.health(conn))
 
 
 @router.get("/movers")
-def movers(conn: Conn) -> list[dict[str, object]]:
-    return queries.movers(conn)
+def movers(request: Request, conn: Conn) -> Response:
+    return cache.cached_json(request, conn, "/api/movers", lambda: queries.movers(conn))
 
 
 @router.get("/facets")
 def facets(
+    request: Request,
     conn: Conn,
     q: str = "",
     platform: str = "",
@@ -45,14 +47,12 @@ def facets(
     india_only: bool = False,
     in_stock: bool = False,
     game: str = "",
-) -> dict[str, list[dict[str, object]]]:
+) -> Response:
     """Filter options, counted under the same filters /listings takes."""
-    return queries.facets(
-        conn,
-        _query(
-            q, platform, region, store, condition, shops, india_only, in_stock, game, "price", "asc", 100, 0
-        ),
+    listing_query = _query(
+        q, platform, region, store, condition, shops, india_only, in_stock, game, "price", "asc", 100, 0
     )
+    return cache.cached_json(request, conn, "/api/facets", lambda: queries.facets(conn, listing_query))
 
 
 @router.get("/schedule")
@@ -67,7 +67,18 @@ def schedule_status() -> dict[str, object]:
 @router.get("/history")
 def history(id: int, conn: Conn) -> list[dict[str, object]]:
     """A single listing's price series -- the chart under an expanded row."""
-    return queries.history(conn, id)
+    from switch_tracker.web import deps
+
+    with deps.db_lock:
+        return queries.history(conn, id)
+
+
+@router.get("/game-history")
+def game_history(request: Request, conn: Conn, game: str = "", platform: str = "") -> Response:
+    """Multi-store chronological price series for a matched game."""
+    return cache.cached_json(
+        request, conn, "/api/game-history", lambda: queries.game_history(conn, game, platform)
+    )
 
 
 def _query(
@@ -103,6 +114,7 @@ def _query(
 
 @router.get("/games")
 def games(
+    request: Request,
     conn: Conn,
     q: str = "",
     platform: str = "",
@@ -117,18 +129,17 @@ def games(
     dir: str = "asc",
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-) -> dict[str, object]:
+) -> Response:
     """One row per matched game. Takes exactly the filters /listings does."""
-    return queries.games(
-        conn,
-        _query(
-            q, platform, region, store, condition, shops, india_only, in_stock, game, sort, dir, limit, offset
-        ),
+    listing_query = _query(
+        q, platform, region, store, condition, shops, india_only, in_stock, game, sort, dir, limit, offset
     )
+    return cache.cached_json(request, conn, "/api/games", lambda: queries.games(conn, listing_query))
 
 
 @router.get("/listings")
 def listings(
+    request: Request,
     conn: Conn,
     q: str = "",
     platform: str = "",
@@ -148,10 +159,8 @@ def listings(
     dir: str = "asc",
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-) -> dict[str, object]:
-    return queries.listings(
-        conn,
-        _query(
-            q, platform, region, store, condition, shops, india_only, in_stock, game, sort, dir, limit, offset
-        ),
+) -> Response:
+    listing_query = _query(
+        q, platform, region, store, condition, shops, india_only, in_stock, game, sort, dir, limit, offset
     )
+    return cache.cached_json(request, conn, "/api/listings", lambda: queries.listings(conn, listing_query))

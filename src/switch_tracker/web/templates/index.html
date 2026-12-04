@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
+<meta name="description" content="Track Nintendo Switch and Switch 2 physical cartridge prices across Indian and import stores with multi-store price history.">
+<meta property="og:title" content="Switch cartridge prices">
+<meta property="og:description" content="Compare Nintendo Switch and Switch 2 physical cartridge prices, daily price drops, and historical lows across Indian and import stores.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Switch cartridge prices">
+<meta name="twitter:description" content="Compare Nintendo Switch and Switch 2 physical cartridge prices across Indian and import stores.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f1115'/%3E%3Crect x='4' y='5' width='10' height='22' rx='4' fill='%23d92d3c'/%3E%3Crect x='18' y='5' width='10' height='22' rx='4' fill='%2358a6ff'/%3E%3Ccircle cx='9' cy='12' r='2' fill='%23ffffff'/%3E%3Ccircle cx='23' cy='20' r='2' fill='%23ffffff'/%3E%3C/svg%3E">
 <title>Switch cartridge prices</title>
 <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
 </head>
@@ -19,11 +27,7 @@
   <span class="status idle" id="runStatus">Idle</span>
   <span class="spacer"></span>
   <span class="stamp" id="stamp"></span>
-  {% if probed %}
   <button class="primary" data-action="collect">Collect prices</button>
-  {% else %}
-  <button class="primary" data-action="probe">Check stores</button>
-  {% endif %}
 </header>
 
 <main class="wrap">
@@ -34,48 +38,10 @@
   </div>
   {% endif %}
 
-  {% if not probed %}
-  <div class="notice info">
-    <div>
-      <b>Start with “Check stores”.</b> The shipped store list is a guess about which
-      shop runs on which platform, and it is wrong for most of them. Checking first
-      corrects it automatically — collecting before that just produces failures that
-      look like bugs.
-    </div>
-  </div>
-  {% endif %}
-
-  <!-- Every capability is a button here. Each one starts a separate worker
-       process; none of them runs inside this page's request.
-
-       Ordered by frequency and grouped by risk: everyday actions on the left,
-       a divider, then diagnostic and destructive ones pushed to the far end.
-       Distance is the safety mechanism -- a confirm dialog is the backstop. -->
+  <!-- Secondary collection actions. Each starts a separate worker process;
+       none of them runs inside this page's request. -->
   <div class="actionbar" role="group" aria-label="Collection actions">
-    {# The action promoted into the topbar is NOT repeated here. Two identical
-       primary buttons on one screen is a Hick's Law problem: the user has to
-       decide which one is the real one before pressing either. #}
-    {% if probed %}
-    <button data-action="probe">Check stores</button>
-    {% else %}
-    <button data-action="collect">Collect prices</button>
-    {% endif %}
-    <button data-action="fx">Update exchange rate</button>
-
-    <span class="spacer"></span>
-
-    {% if fixable %}
-    <select id="fixStore" class="js-run-control" aria-label="Open a store in a browser to fix its selectors">
-      <option value="">Fix a broken store…</option>
-      {% for store in fixable %}<option value="{{ store.id }}">{{ store.name }}</option>{% endfor %}
-    </select>
-    <button id="fixOpen" class="js-run-control" type="button" disabled>Open</button>
-    {% endif %}
-    <span class="divider" aria-hidden="true"></span>
-    <button class="danger" data-action="reset-corrections"
-            data-confirm="Wipe all store corrections? This undoes everything “Check stores” has written.">
-      Reset corrections
-    </button>
+    <button data-action="covers" title="Download missing game box-art covers without re-scraping prices">Fetch covers</button>
   </div>
 
   <!-- Collect a subset. A checkbox list rather than a dropdown: a <select>
@@ -220,11 +186,31 @@
     <div id="list"></div>
   </section>
 
+  <footer class="site-footer">
+    <p>Prices are updated daily across Indian and international import stores. Import prices are converted to INR before international shipping and ~30% customs duty. Verify stock and final checkout price on the retailer’s site.</p>
+  </footer>
+
 </main>
 
+<dialog class="game-drawer" id="gameDrawer" aria-labelledby="drawerTitle">
+  <div class="drawer-panel">
+    <header class="drawer-header" id="drawerHeader"></header>
+    <div class="drawer-body">
+      <section class="drawer-section" aria-labelledby="drawerHistoryHead">
+        <h3 id="drawerHistoryHead">Price history</h3>
+        <div id="drawerChart"></div>
+      </section>
+      <section class="drawer-section" aria-labelledby="drawerOffersHead">
+        <h3 id="drawerOffersHead">Store offers</h3>
+        <div id="drawerOffers"></div>
+      </section>
+    </div>
+  </div>
+</dialog>
+
 <script>
-const ACTIVE_RUN = {{ active_run | tojson }};
+window.ACTIVE_RUN = {{ active_run | tojson }};
 </script>
-<script src="/static/app.js?v={{ asset_version }}"></script>
+<script type="module" src="/static/js/main.js?v={{ asset_version }}"></script>
 </body>
 </html>

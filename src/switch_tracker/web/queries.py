@@ -33,6 +33,11 @@ FX_CLUSTER_THRESHOLD = 8
 #: Show a price movement only when its absolute percentage change exceeds this.
 MIN_CHANGE_PCT = 1.0
 
+#: A store whose latest successful ('ok') run is older than this many days is
+#: treated as stale: its offers stay visible in history, but are marked
+#: in_stock = 0 and cannot win "best price".
+STALE_AFTER_DAYS = 3
+
 
 @dataclass(frozen=True, slots=True)
 class ListingQuery:
@@ -188,7 +193,29 @@ _STILL_LISTED = """(latest.run_id >= COALESCE((
     SELECT MAX(rs.run_id) FROM run_store rs WHERE rs.store_id = l.store_id AND rs.status = 'ok'
 ), 0))"""
 
-_IN_STOCK = f"(latest.in_stock = 1 AND {_STILL_LISTED})"
+#: Freshness check: when a store has at least one 'ok' run, its latest 'ok' run
+#: must have finished (or started) within STALE_AFTER_DAYS of now; otherwise
+#: fall back to the listing's own latest observation timestamp.
+#:
+#: CONTRACT: expects aliases ``l`` and ``latest``.
+_FRESH = f"""(
+    CASE
+        WHEN EXISTS (
+            SELECT 1 FROM run_store rs WHERE rs.store_id = l.store_id AND rs.status = 'ok'
+        ) THEN (
+            SELECT COALESCE(r_ok.finished_at, r_ok.started_at)
+            FROM run_store rs_ok
+            JOIN run r_ok ON r_ok.id = rs_ok.run_id
+            WHERE rs_ok.store_id = l.store_id AND rs_ok.status = 'ok'
+            ORDER BY rs_ok.run_id DESC
+            LIMIT 1
+        ) >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-{STALE_AFTER_DAYS} days')
+        ELSE latest.captured_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-{STALE_AFTER_DAYS} days')
+    END
+)"""
+
+#: CONTRACT: expects aliases ``l``, ``s`` (store), and ``latest``.
+_IN_STOCK = f"(latest.in_stock = 1 AND s.enabled = 1 AND {_STILL_LISTED} AND {_FRESH})"
 
 _LATEST_ID = _NTH_LATEST_ID.format(n=0)
 _PREVIOUS_ID = _NTH_LATEST_ID.format(n=1)
@@ -197,7 +224,7 @@ _CHANGE_PCT = "((latest.inr_price - previous.inr_price) / previous.inr_price) * 
 
 def _filters(query: ListingQuery) -> tuple[list[str], list[Any]]:
     """WHERE terms shared by listings() and games(), so the two views can never
-    disagree about what a filter means. Expects aliases ``l`` and ``latest``."""
+    disagree about what a filter means. Expects aliases ``l``, ``s`` and ``latest``."""
     where: list[str] = []
     params: list[Any] = []
 
@@ -328,6 +355,46 @@ _DISPLAY_TITLE = """(
     LIMIT 1
 )"""
 
+#: Official/enriched cover URL stored on the game table. Scalar subquery (not a
+#: bare g.cover_url column) so SQLite's single-MIN(_BEST_RANK) bare-column rule
+#: still holds across the GROUP BY (canonical_title, platform).
+_GAME_COVER_URL = """(
+    SELECT TRIM(gc.cover_url)
+    FROM game gc
+    WHERE gc.canonical_title = g.canonical_title
+      AND gc.platform = l.platform
+      AND gc.cover_url IS NOT NULL
+      AND (TRIM(gc.cover_url) LIKE 'https://%' OR TRIM(gc.cover_url) LIKE 'http://%')
+    LIMIT 1
+)"""
+
+#: Box-art URL from listings: prefer an enabled in-stock NEW listing with a
+#: non-empty http(s) image_url. Scalar subquery (not an aggregate) so SQLite's
+#: single-MIN(_BEST_RANK) bare-column rule still holds.
+_LISTING_IMAGE_URL = """(
+    SELECT d.image_url
+    FROM listing d
+    JOIN game dg ON dg.id = d.game_id
+    JOIN store ds ON ds.id = d.store_id
+    LEFT JOIN price_point dp ON dp.id = (
+        SELECT pp.id FROM price_point pp
+        WHERE pp.listing_id = d.id
+        ORDER BY pp.captured_at DESC, pp.id DESC
+        LIMIT 1
+    )
+    WHERE dg.canonical_title = g.canonical_title
+      AND d.platform = l.platform
+      AND d.image_url IS NOT NULL
+      AND (d.image_url LIKE 'https://%' OR d.image_url LIKE 'http://%')
+    ORDER BY
+      (COALESCE(dp.in_stock, 0) = 1 AND ds.enabled = 1) DESC,
+      (d.condition = 'NEW') DESC,
+      d.id ASC
+    LIMIT 1
+)"""
+
+_IMAGE_URL = f"COALESCE({_GAME_COVER_URL}, {_LISTING_IMAGE_URL})"
+
 #: Sorts in-stock offers ahead of every out-of-stock one, then by price. An
 #: out-of-stock ₹999 is not "the cheapest copy" of anything you can buy; it is
 #: still shown when it is the ONLY offer, which is why this ranks rather than
@@ -361,7 +428,8 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         SELECT g.canonical_title AS game, l.platform,
                MIN({_BEST_RANK}) AS best_rank,
                latest.inr_price AS best_price, {_IN_STOCK} AS best_in_stock,
-               {_DISPLAY_TITLE} AS title, l.url AS best_url, l.region AS best_region,
+               {_DISPLAY_TITLE} AS title, {_IMAGE_URL} AS image_url,
+               l.url AS best_url, l.region AS best_region,
                l.condition AS best_condition, s.name AS best_store,
                l.store_id AS best_store_id,
                COUNT(*) AS offers, COUNT(DISTINCT l.store_id) AS stores
@@ -606,6 +674,7 @@ def _facet_counts(conn: sqlite3.Connection, query: ListingQuery, column: str) ->
     clause = f"WHERE {' AND '.join(where)}" if where else ""
     sql = (
         f"SELECT {column}, COUNT(*) FROM listing l "
+        f"JOIN store s ON s.id = l.store_id "
         f"LEFT JOIN price_point latest ON latest.id = {_LATEST_ID} {clause} GROUP BY {column}"
     )
     return dict(conn.execute(sql, params).fetchall())
@@ -655,3 +724,35 @@ def history(conn: sqlite3.Connection, listing_id: int) -> list[dict[str, Any]]:
             (listing_id,),
         )
     )
+
+
+def game_history(conn: sqlite3.Connection, game: str, platform: str = "") -> list[dict[str, Any]]:
+    """Chronological price points across all listings of a matched game."""
+    if not game:
+        return []
+    where = ["g.canonical_title = ?"]
+    params: list[Any] = [game]
+    if platform:
+        where.append("l.platform = ?")
+        params.append(platform)
+    clause = " AND ".join(where)
+    rows = _rows(
+        conn.execute(
+            f"""
+            SELECT l.id AS listing_id, l.store_id, s.name AS store,
+                   l.condition, l.region, pp.captured_at, pp.inr_price, pp.in_stock
+            FROM price_point pp
+            JOIN listing l ON l.id = pp.listing_id
+            JOIN game g ON g.id = l.game_id
+            JOIN store s ON s.id = l.store_id
+            WHERE {clause}
+            ORDER BY pp.captured_at ASC, pp.id ASC
+            """,
+            params,
+        )
+    )
+    abroad = _abroad_set()
+    for row in rows:
+        row["ships_from_abroad"] = row["store_id"] in abroad
+        row["in_stock"] = bool(row["in_stock"])
+    return rows

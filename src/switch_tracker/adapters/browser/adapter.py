@@ -57,7 +57,6 @@ from switch_tracker.core.skus import sku_from_url
 MAX_PAGES_SAFETY = 300
 
 
-
 #: Playwright's default readiness condition, and this project's. Named because
 #: _goto compares against it to decide whether a fallback is even possible.
 _DEFAULT_WAIT_UNTIL: WaitUntil = "domcontentloaded"
@@ -666,6 +665,16 @@ class BrowserAdapter:
             # is what keeps them as distinct listings.
             sku = f"{sku}-{region.value.lower()}"
 
+        image_url: str | None = None
+        if row.image_url:
+            resolved_img = (
+                row.image_url
+                if row.image_url.startswith(("https://", "http://"))
+                else urljoin(store.base_url, row.image_url)
+            )
+            if resolved_img.startswith(("https://", "http://")):
+                image_url = resolved_img
+
         return RawListing(
             store_id=store.id,
             sku=sku,
@@ -680,6 +689,7 @@ class BrowserAdapter:
             platform=result.platform,
             region=region,
             condition=_condition_for(profile, row),
+            image_url=image_url,
         )
 
 
@@ -714,8 +724,6 @@ def uses_click_paging(profile: StoreProfile, template: str) -> bool:
     an empty ``next_page`` meant "re-fetch the same URL forever".
     """
     return bool(profile.next_page) or "{p}" not in template
-
-
 
 
 class _NoMorePages(Exception):

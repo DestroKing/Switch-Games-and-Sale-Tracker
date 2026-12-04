@@ -15,14 +15,35 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from switch_tracker import resources, settings
 from switch_tracker.config import overrides
 from switch_tracker.core import db
 from switch_tracker.web import deps, queries
+from switch_tracker.web.cache import ReadCache
 from switch_tracker.web.errors import json_error_handler
 from switch_tracker.web.guard import LocalOnly
 from switch_tracker.web.routers import actions, data, events, pages, watch
+
+
+class SseSafeGZipMiddleware:
+    """Compress responses >= ``minimum_size`` while never buffering SSE streams."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 500) -> None:
+        self.app = app
+        self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            accept = Headers(scope=scope).get("accept", "")
+            if path.endswith("/events") or "text/event-stream" in accept.lower():
+                await self.app(scope, receive, send)
+                return
+        await self._gzip(scope, receive, send)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +104,10 @@ def create_app(port: int) -> FastAPI:
     db.assert_threadsafe()
 
     app = FastAPI(title="switch-tracker", docs_url=None, redoc_url=None, lifespan=_lifespan)
+    app.state.read_cache = ReadCache()
+    # LocalOnly is added AFTER SseSafeGZipMiddleware so LocalOnly wraps the
+    # outside and rejects forbidden hosts/origins before compression runs.
+    app.add_middleware(SseSafeGZipMiddleware, minimum_size=500)
     app.add_middleware(LocalOnly, port=port)
 
     app.mount("/static", StaticFiles(directory=str(resources.static_dir())), name="static")

@@ -758,6 +758,146 @@ button.watch[aria-pressed="true"] { color: var(--warn); }
 
 .movers-toolbar { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); font-size: var(--t-sm); color: var(--ink-2); }
 
+/* =================================================== box-art & game title */
+
+.game-title-wrap {
+  display: flex; align-items: flex-start; gap: var(--s2); min-width: 0;
+}
+.game-title-wrap .clamp { flex: 1 1 auto; min-width: 0; }
+.open-drawer {
+  color: var(--ink); font: 500 var(--t-base)/1.4 var(--font);
+  text-align: left; white-space: normal; text-decoration: none;
+}
+.open-drawer:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+.thumb-wrap {
+  position: relative; flex: none; overflow: hidden;
+  border-radius: var(--r-sm); background: var(--surface-raised);
+  border: 1px solid var(--line); display: inline-flex;
+  align-items: center; justify-content: center;
+}
+.game-thumb { width: 32px; height: 42px; margin-top: 1px; }
+.drawer-thumb { width: 56px; height: 74px; border-radius: var(--r-md); }
+.thumb-img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+.thumb-mono {
+  display: none; font: 600 var(--t-label)/1 var(--mono);
+  color: var(--ink-3); letter-spacing: 0.04em; user-select: none;
+}
+.drawer-thumb .thumb-mono { font-size: var(--t-md); }
+.thumb-wrap.is-fallback .thumb-img,
+.thumb-img.is-broken { display: none; }
+.thumb-wrap.is-fallback .thumb-mono { display: block; }
+
+/* ======================================================= game detail drawer */
+
+dialog.game-drawer {
+  margin: 0 0 0 auto; padding: 0; border: 0;
+  width: min(640px, 100vw); max-width: 100vw;
+  height: 100dvh; max-height: 100dvh;
+  background: var(--bg); color: var(--ink);
+  border-left: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-pop);
+}
+dialog.game-drawer::backdrop {
+  background: rgb(0 0 0 / 0.65);
+  backdrop-filter: blur(2px);
+}
+.drawer-panel {
+  display: flex; flex-direction: column; height: 100%;
+}
+.drawer-header {
+  padding: var(--s4); background: var(--surface);
+  border-bottom: 1px solid var(--line-strong); flex: none;
+}
+.drawer-hero {
+  display: flex; align-items: flex-start; gap: var(--s3);
+}
+.drawer-heading { flex: 1 1 auto; min-width: 0; }
+.drawer-title-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2);
+}
+.drawer-title-row h2 {
+  margin: 0; font-size: var(--t-md); font-weight: 600; line-height: 1.35;
+  color: var(--ink);
+}
+.drawer-price-row {
+  margin-top: var(--s1); display: flex; flex-wrap: wrap;
+  align-items: baseline; gap: var(--s2); font-size: var(--t-sm);
+}
+.drawer-best {
+  font: 600 var(--t-lg)/1.1 var(--mono); font-variant-numeric: tabular-nums;
+}
+.drawer-actions {
+  margin-top: var(--s2); display: flex; flex-wrap: wrap; gap: var(--s2);
+}
+.drawer-close {
+  flex: none; font-size: var(--t-md); line-height: 1;
+  min-width: 32px; min-height: 32px;
+}
+.drawer-body {
+  flex: 1 1 auto; overflow-y: auto; padding: var(--s4);
+  display: flex; flex-direction: column; gap: var(--s5);
+}
+.drawer-section h3 {
+  margin: 0 0 var(--s2); font-size: var(--t-label); text-transform: uppercase;
+  letter-spacing: 0.09em; color: var(--ink-2); font-weight: 600;
+}
+.drawer-empty {
+  padding: var(--s3); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--r-md); color: var(--ink-2); font-size: var(--t-sm);
+}
+.chart-meta {
+  display: flex; flex-wrap: wrap; justify-content: space-between;
+  align-items: baseline; gap: var(--s2); margin-bottom: var(--s2);
+}
+.chart-summary { margin: 0; font-size: var(--t-sm); color: var(--ink-2); }
+.chart-style-note { font-size: var(--t-label); color: var(--ink-3); }
+.chart-wrap {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--r-md); padding: var(--s2);
+}
+.history-svg { display: block; width: 100%; height: auto; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-axis { fill: var(--ink-3); font: var(--t-micro)/1 var(--mono); }
+.chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-legend {
+  list-style: none; margin: var(--s2) 0 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--s1) var(--s3); font-size: var(--t-sm);
+}
+.chart-legend-item {
+  display: flex; align-items: center; gap: var(--s2); min-width: 0;
+}
+.legend-swatch {
+  flex: none; width: 16px; height: 0;
+  border-top: 2.5px solid var(--series-color, var(--info));
+}
+.legend-swatch.is-import { border-top-style: dashed; }
+.legend-name {
+  flex: 1 1 auto; min-width: 0; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.legend-price {
+  flex: none; font: 500 var(--t-sm)/1 var(--mono);
+  font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.drawer-offers-wrap {
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface); overflow-x: auto;
+}
+.drawer-offers td, .drawer-offers th.plain { padding: var(--s2) var(--s3); }
+
+/* ============================================================ site footer */
+
+.site-footer {
+  margin-top: var(--s6); padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+  color: var(--ink-3); font-size: var(--t-sm);
+}
+.site-footer p { margin: 0; max-width: 72ch; }
+
 /* ================================================================ subset */
 
 .subset > summary {
@@ -820,6 +960,65 @@ button.watch[aria-pressed="true"] { color: var(--warn); }
   #watch .watch-remove { grid-column: 2; grid-row: 4; justify-self: end; align-self: center; }
   #watch tr.is-deal { box-shadow: inset 3px 0 0 var(--drop); }
   #watch tr.is-deal td:first-child { box-shadow: none; }
+
+  /* Stack Movers rows into compact zero-overflow cards at <= 720px. */
+  #movers .tablewrap { overflow-x: visible; }
+  #movers thead {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  #movers table, #movers tbody { display: block; width: 100%; }
+  #movers tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s1) var(--s2); padding: var(--s3);
+    border-bottom: 1px solid var(--line);
+  }
+  #movers tbody tr:last-child { border-bottom: 0; }
+  #movers tbody td { display: block; border-bottom: 0; padding: 0; min-width: 0; }
+  #movers .mover-title { grid-column: 1; grid-row: 1; min-width: 0; }
+  #movers .mover-now { grid-column: 2; grid-row: 1; text-align: right; white-space: nowrap; }
+  #movers .mover-store { grid-column: 1; grid-row: 2; font-size: var(--t-sm); color: var(--ink-2); }
+  #movers .mover-change { grid-column: 2; grid-row: 2; text-align: right; white-space: nowrap; }
+  #movers .mover-was { grid-column: 1 / -1; grid-row: 3; text-align: left; font-size: var(--t-label); }
+  #movers .mover-was::before { content: "Was "; color: var(--ink-3); }
+  #movers tr.is-deal { box-shadow: inset 3px 0 0 var(--drop); }
+  #movers tr.is-deal td:first-child { box-shadow: none; }
+
+  /* Stack Games & Listings rows into compact zero-overflow cards at <= 720px. */
+  #list .tablewrap { overflow-x: visible; max-height: none; }
+  #list > .tablewrap > table > thead {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  #list > .tablewrap > table,
+  #list > .tablewrap > table > tbody { display: block; width: 100%; }
+  #list > .tablewrap > table > tbody > tr {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--s2); padding: var(--s3); align-items: start;
+    border-bottom: 1px solid var(--line);
+  }
+  #list > .tablewrap > table > tbody > tr:last-child { border-bottom: 0; }
+  #list > .tablewrap > table > tbody > tr > td {
+    display: block; border-bottom: 0; padding: 0; min-width: 0;
+  }
+  #list > .tablewrap > table > tbody > tr.oos-sep,
+  #list > .tablewrap > table > tbody > tr.detail { display: block; padding: var(--s2) var(--s3); }
+  #list > .tablewrap > table > tbody > tr.detail > td { overflow-x: auto; }
+  #list .title-cell { min-width: 0; }
+  #list .game-expand, #list .listing-expand { grid-column: 1; grid-row: 1; width: auto; }
+  #list .game-title, #list .listing-title { grid-column: 2; grid-row: 1; min-width: 0; }
+  #list .game-price, #list .listing-price { grid-column: 3; grid-row: 1; text-align: right; white-space: nowrap; }
+  #list .game-where { grid-column: 1 / -1; grid-row: 2; font-size: var(--t-sm); }
+  #list .game-offers { grid-column: 1 / 3; grid-row: 3; text-align: left; font-size: var(--t-sm); color: var(--ink-2); align-self: center; }
+  #list .game-watch { grid-column: 3; grid-row: 3; justify-self: end; align-self: center; }
+  #list .listing-store { grid-column: 1 / 3; grid-row: 2; font-size: var(--t-sm); color: var(--ink-2); }
+  #list .listing-change { grid-column: 3; grid-row: 2; text-align: right; white-space: nowrap; }
+  #list .listing-native { grid-column: 1 / -1; grid-row: 3; text-align: left; font-size: var(--t-label); }
+  #list .listing-native:empty { display: none; }
+  #list > .tablewrap > table > tbody > tr.is-deal { box-shadow: inset 3px 0 0 var(--drop); }
+  #list > .tablewrap > table > tbody > tr.is-deal td:first-child { box-shadow: none; }
+
+  dialog.game-drawer { width: 100vw; border-left: 0; }
 }
 @media (max-width: 560px) {
   .strip { grid-template-columns: 1fr; }

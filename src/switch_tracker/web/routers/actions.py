@@ -71,6 +71,11 @@ def fx(launcher: Launcher) -> JSONResponse:
     return _start(launcher, "fx")
 
 
+@router.post("/covers")
+def covers(launcher: Launcher) -> JSONResponse:
+    return _start(launcher, "covers")
+
+
 @router.post("/inspect/{store_id}")
 def inspect(store_id: str, launcher: Launcher) -> JSONResponse:
     """Open the click-to-pick tool in a REAL, VISIBLE browser window.
