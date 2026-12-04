@@ -92,6 +92,10 @@ export function filterParams() {
  *  a scroll position. */
 export function pageParams() {
   const p = filterParams();
+  if (!ADMIN) {
+    if (state.inStock) p.delete("in_stock");
+    else p.set("in_stock", "0");
+  }
   const defaultSort = state.view === "games" ? BLANK.sort : "price";
   const defaultDir = state.view === "games" ? BLANK.dir : "asc";
   if (state.sort !== defaultSort || state.dir !== defaultDir) {
@@ -121,7 +125,12 @@ export function readUrl() {
   }
   state.q = (p.get("q") ?? "").trim();
   $("q").value = state.q;
-  state.inStock = p.get("in_stock") === "true";
+  const rawInStock = p.get("in_stock");
+  if (ADMIN) {
+    state.inStock = rawInStock === "true" || rawInStock === "1";
+  } else {
+    state.inStock = rawInStock === null ? true : rawInStock === "true" || rawInStock === "1";
+  }
   $("stock").checked = state.inStock;
   // Sent only as a query value and shown through esc(), like the search text.
   state.game = (p.get("game") ?? "").trim();

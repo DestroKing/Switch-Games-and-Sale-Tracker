@@ -28,6 +28,45 @@ export function paintMoverStoreFilter() {
   select.value = moversStore;
 }
 
+const pctOf = (m) => m.pct ?? m.change_pct;
+const priceOf = (m) => m.now_price ?? m.inr_price;
+
+function spotlightHtml(mv) {
+  const bestDrops = mv
+    .filter((m) => {
+      const pct = pctOf(m);
+      const price = priceOf(m);
+      return pct != null && pct < 0 && !m.fx_suspect && m.in_stock && price != null;
+    })
+    .sort((a, b) => pctOf(a) - pctOf(b))
+    .slice(0, 4);
+  if (!bestDrops.length) return "";
+
+  const cards = bestDrops
+    .map((m) => {
+      const pct = pctOf(m);
+      const rounded = Math.round(pct);
+      const dropLabel = rounded < 0 ? `${rounded}%` : `${pct.toFixed(1)}%`;
+      return (
+        `<a class="drop-card" href="${safeHref(m.url)}" target="_blank" rel="noopener">` +
+        `<div class="drop-card-title">${esc(m.raw_title)}</div>` +
+        `<div class="drop-card-store">${esc(m.store)}${importBadge(m.ships_from_abroad)}</div>` +
+        `<div class="drop-card-foot">` +
+        `<span class="drop-card-price">${inr(priceOf(m))}</span>` +
+        `<span class="drop-pill">${esc(dropLabel)}</span>` +
+        `</div></a>`
+      );
+    })
+    .join("");
+
+  return (
+    `<div class="drops-spotlight" aria-label="Today's best drops">` +
+    `<div class="drops-head"><h3 class="drops-title">Today's best drops</h3></div>` +
+    `<div class="drops-grid">${cards}</div>` +
+    `</div>`
+  );
+}
+
 /** The movers table, capped to a preview with an explicit way to see the rest.
  *  Progressive disclosure rather than truncation: the count is always visible,
  *  so nothing is hidden without saying so. */
@@ -39,7 +78,7 @@ export function paintMovers() {
   const shown = moversExpanded ? mv : mv.slice(0, MOVERS_PREVIEW);
   $("moversSub").textContent = mv.length ? `${mv.length} changed` : "";
   $("movers").innerHTML = mv.length
-    ? `
+    ? `${spotlightHtml(mv)}
     <div class="tablewrap"><table>
       <caption class="visually-hidden">Listings whose price changed since the previous run</caption>
       <thead><tr>
