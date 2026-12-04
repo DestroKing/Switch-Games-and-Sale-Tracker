@@ -126,9 +126,7 @@ def safe_response_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
     if not headers:
         return {}
     return {
-        key.lower(): str(value)
-        for key, value in headers.items()
-        if key.lower() in _SAFE_DIAGNOSTIC_HEADERS
+        key.lower(): str(value) for key, value in headers.items() if key.lower() in _SAFE_DIAGNOSTIC_HEADERS
     }
 
 
@@ -139,9 +137,7 @@ def sanitize_diagnostic_url(url: str) -> str:
     split = urlsplit(url)
     netloc = split.netloc.rsplit("@", 1)[-1] if "@" in split.netloc else split.netloc
     query_pairs = parse_qsl(split.query, keep_blank_values=True)
-    has_sensitive = any(
-        any(part in key.lower() for part in _SENSITIVE_QUERY_PARTS) for key, _ in query_pairs
-    )
+    has_sensitive = any(any(part in key.lower() for part in _SENSITIVE_QUERY_PARTS) for key, _ in query_pairs)
     if netloc == split.netloc and not has_sensitive:
         return url
     redacted_query = (
@@ -149,9 +145,7 @@ def sanitize_diagnostic_url(url: str) -> str:
             [
                 (
                     key,
-                    "[redacted]"
-                    if any(part in key.lower() for part in _SENSITIVE_QUERY_PARTS)
-                    else value,
+                    "[redacted]" if any(part in key.lower() for part in _SENSITIVE_QUERY_PARTS) else value,
                 )
                 for key, value in query_pairs
             ]
@@ -195,8 +189,6 @@ def uses_click_paging(profile: StoreProfile, template: str) -> bool:
     an empty ``next_page`` meant "re-fetch the same URL forever".
     """
     return bool(profile.next_page) or "{p}" not in template
-
-
 
 
 class _NoMorePages(Exception):

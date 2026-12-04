@@ -33,10 +33,7 @@ def _user_agent_for(browser_version: str, platform: str = sys.platform) -> str:
         os_token = "X11; Linux x86_64"
     else:
         os_token = "Windows NT 10.0; Win64; x64"
-    return (
-        f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 "
-        f"(KHTML, like Gecko) Chrome/{version} Safari/537.36"
-    )
+    return f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{version} Safari/537.36"
 
 
 class BrowserProvider:
