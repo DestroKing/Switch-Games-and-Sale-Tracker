@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <meta name="description" content="Track Nintendo Switch and Switch 2 physical cartridge prices across Indian and import stores with multi-store price history.">
-<meta property="og:title" content="Switch cartridge prices">
+<meta property="og:title" content="SwitchDeals India">
 <meta property="og:description" content="Compare Nintendo Switch and Switch 2 physical cartridge prices, daily price drops, and historical lows across Indian and import stores.">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="Switch cartridge prices">
+<meta name="twitter:title" content="SwitchDeals India">
 <meta name="twitter:description" content="Compare Nintendo Switch and Switch 2 physical cartridge prices across Indian and import stores.">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f1115'/%3E%3Crect x='4' y='5' width='10' height='22' rx='4' fill='%23d92d3c'/%3E%3Crect x='18' y='5' width='10' height='22' rx='4' fill='%2358a6ff'/%3E%3Ccircle cx='9' cy='12' r='2' fill='%23ffffff'/%3E%3Ccircle cx='23' cy='20' r='2' fill='%23ffffff'/%3E%3C/svg%3E">
-<title>Switch cartridge prices</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0f1a'/%3E%3Crect x='4' y='5' width='10' height='22' rx='4' fill='%23e60012'/%3E%3Crect x='18' y='5' width='10' height='22' rx='4' fill='%230ab9e6'/%3E%3Ccircle cx='9' cy='12' r='2' fill='%23ffffff'/%3E%3Ccircle cx='23' cy='20' r='2' fill='%23ffffff'/%3E%3C/svg%3E">
+<title>SwitchDeals India — Switch &amp; Switch 2 Physical Game Prices</title>
 <link rel="stylesheet" href="{{ base }}/static/app.css?v={{ asset_version }}">
 </head>
 <body data-admin='{{ admin | tojson }}' data-base="{{ base }}" data-active-run='{{ active_run | tojson }}'>
@@ -23,12 +23,21 @@
      this is, whether anything is running, and the one action you most likely
      came to press. -->
 <header class="topbar">
-  <div class="brand"><h1>Switch cartridge prices</h1></div>
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true" focusable="false">
+      <rect x="2" y="3" width="10" height="22" rx="4.5" class="joy-left"/>
+      <rect x="16" y="3" width="10" height="22" rx="4.5" class="joy-right"/>
+      <circle cx="7" cy="10" r="2" class="joy-stick"/>
+      <circle cx="21" cy="18" r="2" class="joy-stick"/>
+    </svg>
+    <h1>SwitchDeals India</h1>
+  </div>
   {% if admin %}
   <span class="status idle" id="runStatus">Idle</span>
   {% endif %}
   <span class="spacer"></span>
   <span class="stamp" id="stamp"></span>
+  <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" aria-pressed="false">☀ Light</button>
   {% if admin %}
   <button class="primary" data-action="collect">Collect prices</button>
   {% endif %}
@@ -146,6 +155,10 @@
   <section class="section" id="listingsSection" aria-labelledby="listingsHead">
     <div class="section-head">
       <h2 id="listingsHead" tabindex="-1">Games</h2>
+      <div class="seg mini" id="layout" role="group" aria-label="Layout">
+        <button type="button" data-v="table" aria-pressed="true">Table</button>
+        <button type="button" data-v="grid" aria-pressed="false">Grid</button>
+      </div>
       <span class="spacer"></span>
       <span class="sub count" id="count"></span>
     </div>
@@ -208,6 +221,13 @@
          can see what is narrowing the results without reopening four menus. -->
     <div class="chips" id="chips" aria-live="polite" aria-label="Active filters"></div>
 
+    <div class="quick-pills" id="quickPills" role="group" aria-label="Quick filters">
+      <button type="button" class="pill" data-pill="india" aria-pressed="false">🇮🇳 India only</button>
+      <button type="button" class="pill" data-pill="switch2" aria-pressed="false">Switch 2</button>
+      <button type="button" class="pill" data-pill="new" aria-pressed="false">New only</button>
+      <button type="button" class="pill" data-pill="stock" aria-pressed="false">In stock</button>
+    </div>
+
     <div id="list"></div>
   </section>
 
@@ -216,6 +236,8 @@
   </footer>
 
 </main>
+
+<button type="button" class="back-to-top" id="backToTop" hidden aria-label="Back to top">↑ Top</button>
 
 <dialog class="game-drawer" id="gameDrawer" aria-labelledby="drawerTitle">
   <div class="drawer-panel">

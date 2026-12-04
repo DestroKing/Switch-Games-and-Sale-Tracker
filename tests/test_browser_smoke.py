@@ -295,11 +295,53 @@ def _run_core_dashboard_flow(page: Page, base_url: str, audit: _NetworkAudit) ->
 
     # Games view renders all 3 matched games and the seeded watchlist entry.
     # Local/admin mode keeps In stock only unchecked by default.
+    expect(page.locator("header.topbar h1")).to_contain_text("SwitchDeals India")
     expect(page.locator("#stock")).not_to_be_checked()
     game_rows = page.locator("#list table.table-games tbody tr")
     expect(game_rows).to_have_count(3)
     expect(page.locator("#watch")).to_contain_text("Zelda")
     _assert_no_horizontal_overflow(page)
+
+    # Theme toggle switches to light theme, persists across reload, and toggles back cleanly.
+    theme_btn = page.locator("#themeToggle")
+    expect(theme_btn).to_be_visible()
+    assert page.evaluate("() => document.documentElement.dataset.theme") == "dark"
+    theme_btn.click()
+    assert page.evaluate("() => document.documentElement.dataset.theme") == "light"
+    expect(theme_btn).to_have_attribute("aria-pressed", "true")
+    page.reload(wait_until="networkidle")
+    assert page.evaluate("() => document.documentElement.dataset.theme") == "light"
+    _assert_no_horizontal_overflow(page)
+    theme_btn.click()
+    assert page.evaluate("() => document.documentElement.dataset.theme") == "dark"
+
+    # Quick-filter preset pill toggles India-only filter (3 -> 2 -> 3).
+    india_pill = page.locator('#quickPills button[data-pill="india"]')
+    expect(india_pill).to_be_visible()
+    india_pill.click()
+    expect(india_pill).to_have_attribute("aria-pressed", "true")
+    expect(game_rows).to_have_count(2)
+    india_pill.click()
+    expect(india_pill).to_have_attribute("aria-pressed", "false")
+    expect(game_rows).to_have_count(3)
+
+    # Grid layout toggle renders .games-grid .game-card, opens drawer, and has zero overflow.
+    page.locator('#layout button[data-v="grid"]').click()
+    game_cards = page.locator("#list .games-grid .game-card")
+    expect(game_cards).to_have_count(3)
+    assert "layout=grid" in page.url
+    _assert_no_horizontal_overflow(page)
+
+    page.locator("#list .games-grid button.open-drawer", has_text="Zelda").first.click()
+    grid_dialog = page.locator("dialog#gameDrawer")
+    expect(grid_dialog).to_be_visible()
+    expect(page.locator("#drawerChart svg.history-svg")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(grid_dialog).to_be_hidden()
+
+    # Switch back to Table layout for remaining assertions.
+    page.locator('#layout button[data-v="table"]').click()
+    expect(game_rows).to_have_count(3)
 
     # Expand the mobile filter drawer on narrow viewports so secondary filters are clickable.
     mobile_toggle = page.locator("#mobileFiltersToggle")

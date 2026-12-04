@@ -72,7 +72,7 @@ class TestDashboardPage:
     def test_serves_the_shell(self, client: TestClient) -> None:
         response = client.get("/")
         assert response.status_code == 200
-        assert "Switch cartridge prices" in response.text
+        assert "SwitchDeals India" in response.text
 
     def test_offers_every_capability_as_a_control(self, client: TestClient) -> None:
         """Dashboard exposes Collect prices and Fetch covers without removed controls."""

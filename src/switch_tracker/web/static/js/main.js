@@ -151,6 +151,52 @@ document.addEventListener("keydown", (e) => {
   });
 });
 
+const THEME_STORAGE_KEY = "switch-tracker:theme";
+
+function applyTheme(theme) {
+  const mode = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = mode;
+  const btn = $("themeToggle");
+  if (!btn) return;
+  const isLight = mode === "light";
+  btn.textContent = isLight ? "☾ Dark" : "☀ Light";
+  btn.setAttribute("aria-label", isLight ? "Switch to dark theme" : "Switch to light theme");
+  btn.setAttribute("aria-pressed", String(isLight));
+}
+
+function initTheme() {
+  let saved = "dark";
+  try {
+    saved = localStorage.getItem(THEME_STORAGE_KEY) || "dark";
+  } catch { /* ignore storage errors in restricted contexts */ }
+  applyTheme(saved);
+  $("themeToggle")?.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch { /* ignore storage errors in restricted contexts */ }
+    applyTheme(next);
+  });
+}
+
+function initBackToTop() {
+  const btn = $("backToTop");
+  if (!btn) return;
+  const sync = () => {
+    btn.hidden = window.scrollY <= 600;
+  };
+  window.addEventListener("scroll", sync, { passive: true });
+  sync();
+  btn.addEventListener("click", () => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+    const topTarget = document.querySelector(".skip-link") || $("listingsHead");
+    if (topTarget instanceof HTMLElement) topTarget.focus({ preventScroll: true });
+  });
+}
+
+initTheme();
+initBackToTop();
 initActions({ onRunComplete: boot });
 initMovers();
 initWatchlist({ onOpenDrawer: openDrawer });

@@ -172,7 +172,7 @@ export async function loadWatch() {
 export function paintWatch() {
   const hits = watched.filter((w) => w.hit);
   // The tab title carries the count, so a hit is visible from another tab.
-  document.title = (hits.length ? `(${hits.length}) ` : "") + "Switch cartridge prices";
+  document.title = (hits.length ? `(${hits.length}) ` : "") + "SwitchDeals India — Switch & Switch 2 Physical Game Prices";
   $("watchSub").textContent = watched.length
     ? `${watched.length} watched` + (hits.length ? ` · ${hits.length} at or below target` : "")
     : "";

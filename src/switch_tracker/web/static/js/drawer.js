@@ -116,23 +116,23 @@ function renderHistoryChart(rawPoints, title) {
       `<text class="chart-axis" x="${W - padR}" y="${H - 8}" text-anchor="end">${esc(endLabel)}</text>`
     : `<text class="chart-axis" x="${(padL + plotW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(startLabel)}</text>`;
 
-  // Store polylines + points
+  // Store polylines + points (styled via .series-0..7 CSS vars so light & dark themes match)
   const linesSvg = series.map((s, idx) => {
-    const color = SERIES_COLORS[idx % SERIES_COLORS.length];
+    const seriesCls = `series-${idx % SERIES_COLORS.length}`;
     const dash = s.abroad ? ' stroke-dasharray="5 3"' : "";
     const coords = s.points.map((p) => `${xFor(p.ts).toFixed(1)},${yFor(p.price).toFixed(1)}`).join(" ");
     const poly = s.points.length > 1
-      ? `<polyline class="chart-line" points="${coords}" stroke="${color}"${dash}/>`
+      ? `<polyline class="chart-line ${seriesCls}" points="${coords}"${dash}/>`
       : "";
     const dots = s.points.map((p, i) => {
       const isLast = i === s.points.length - 1;
       const r = isLast ? 3.5 : 2.2;
-      const fill = p.in_stock ? color : "var(--bg)";
+      const dotCls = `chart-dot ${seriesCls}${p.in_stock ? "" : " is-oos"}`;
       const tip = `${s.store}${s.condition === "PRE_OWNED" ? " (Pre-owned)" : ""}` +
         `${s.abroad ? " [Import]" : ""}: ${inr(p.price)} on ${fmtDate(p.captured_at)}` +
         `${p.in_stock ? "" : " (out of stock)"}`;
-      return `<circle cx="${xFor(p.ts).toFixed(1)}" cy="${yFor(p.price).toFixed(1)}" r="${r}" ` +
-        `fill="${fill}" stroke="${color}" stroke-width="1.5"><title>${esc(tip)}</title></circle>`;
+      return `<circle class="${dotCls}" cx="${xFor(p.ts).toFixed(1)}" cy="${yFor(p.price).toFixed(1)}" r="${r}" ` +
+        `stroke-width="1.5"><title>${esc(tip)}</title></circle>`;
     }).join("");
     return `<g class="chart-series">${poly}${dots}</g>`;
   }).join("");
