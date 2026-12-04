@@ -12,9 +12,10 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -129,6 +130,12 @@ _SEQUEL_TOKENS = frozenset(
 )
 
 
+class TitleDbEntry(TypedDict, total=False):
+    cover_url: str
+    release_date: str
+    publisher: str
+
+
 @dataclass(frozen=True, slots=True)
 class CoverStats:
     missing: int
@@ -147,6 +154,32 @@ def _valid_http_url(url: object) -> str | None:
     cleaned = url.strip()
     if cleaned.startswith(("https://", "http://")):
         return cleaned
+    return None
+
+
+def parse_release_date(raw: object) -> str | None:
+    """Parse TitleDB ``YYYYMMDD`` (int/str) or ISO ``YYYY-MM-DD`` into ``YYYY-MM-DD``."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    text = str(raw).strip() if isinstance(raw, int | str) else ""
+    if len(text) == 8 and text.isdigit():
+        try:
+            return date(int(text[:4]), int(text[4:6]), int(text[6:8])).isoformat()
+        except ValueError:
+            return None
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_cover_url(value: str | TitleDbEntry | None) -> str | None:
+    if isinstance(value, str):
+        return _valid_http_url(value)
+    if isinstance(value, Mapping):
+        return _valid_http_url(value.get("cover_url"))
     return None
 
 
@@ -248,14 +281,15 @@ async def _fetch_og(client: httpx.AsyncClient, url: str) -> str | None:
     return None
 
 
-def parse_titledb_index(raw: dict[str, Any]) -> dict[str, str]:
-    """Map normalized canonical title -> official Switch cover URL.
+def parse_titledb_metadata(raw: dict[str, Any]) -> dict[str, TitleDbEntry]:
+    """Map normalized canonical title -> ``{cover_url, release_date, publisher}``.
 
     Uses the same ``match_key`` normalizer as ``core.matcher`` so lookups align
-    with ``game.canonical_title``. Prefers ``iconUrl`` over ``bannerUrl`` and
-    ignores entries without a valid ``http(s)`` URL.
+    with ``game.canonical_title``. Prefers ``iconUrl`` over ``bannerUrl``, keeps
+    the earliest valid ``releaseDate`` (formatted ``YYYY-MM-DD``), and retains
+    non-empty ``publisher`` values.
     """
-    index: dict[str, str] = {}
+    index: dict[str, TitleDbEntry] = {}
     has_icon: dict[str, bool] = {}
 
     for entry in raw.values():
@@ -267,19 +301,56 @@ def parse_titledb_index(raw: dict[str, Any]) -> dict[str, str]:
         key = match_key(name)
         if not key:
             continue
+
         icon = _valid_http_url(entry.get("iconUrl"))
         banner = _valid_http_url(entry.get("bannerUrl"))
         url = icon or banner
-        if url is None:
+        release_date = parse_release_date(entry.get("releaseDate"))
+        raw_pub = entry.get("publisher")
+        publisher = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
+
+        if url is None and release_date is None and publisher is None:
             continue
-        if key not in index or (icon is not None and not has_icon[key]):
-            index[key] = url
+
+        existing = index.get(key)
+        if existing is None:
+            meta: TitleDbEntry = {}
+            if url is not None:
+                meta["cover_url"] = url
+            if release_date is not None:
+                meta["release_date"] = release_date
+            if publisher is not None:
+                meta["publisher"] = publisher
+            index[key] = meta
             has_icon[key] = icon is not None
+            continue
+
+        if url is not None and ("cover_url" not in existing or (icon is not None and not has_icon[key])):
+            existing["cover_url"] = url
+            has_icon[key] = icon is not None
+        if release_date is not None and (
+            "release_date" not in existing or release_date < existing["release_date"]
+        ):
+            existing["release_date"] = release_date
+        if publisher is not None and "publisher" not in existing:
+            existing["publisher"] = publisher
 
     return index
 
 
-def _read_fresh_cache(cache_path: Path, ttl_days: int) -> dict[str, str] | None:
+def parse_titledb_index(raw: dict[str, Any]) -> dict[str, str]:
+    """Map normalized canonical title -> official Switch cover URL.
+
+    Uses the same ``match_key`` normalizer as ``core.matcher`` so lookups align
+    with ``game.canonical_title``. Prefers ``iconUrl`` over ``bannerUrl`` and
+    ignores entries without a valid ``http(s)`` URL.
+    """
+    return {
+        key: entry["cover_url"] for key, entry in parse_titledb_metadata(raw).items() if "cover_url" in entry
+    }
+
+
+def _read_fresh_json_dict(cache_path: Path, ttl_days: int) -> dict[str, Any] | None:
     try:
         stat = cache_path.stat()
     except OSError:
@@ -293,10 +364,53 @@ def _read_fresh_cache(cache_path: Path, ttl_days: int) -> dict[str, str] | None:
         return None
     if not isinstance(loaded, dict):
         return None
-    return {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, str)}
+    return loaded
 
 
-def _write_json_atomic(path: Path, data: Mapping[str, str]) -> None:
+def _read_fresh_cache(cache_path: Path, ttl_days: int) -> dict[str, str] | None:
+    loaded = _read_fresh_json_dict(cache_path, ttl_days)
+    if loaded is None:
+        return None
+    out: dict[str, str] = {}
+    for k, v in loaded.items():
+        if not isinstance(k, str):
+            continue
+        if isinstance(v, str):
+            out[k] = v
+        elif isinstance(v, dict) and isinstance(v.get("cover_url"), str):
+            out[k] = v["cover_url"]
+    return out
+
+
+def _read_fresh_metadata_cache(cache_path: Path, ttl_days: int) -> dict[str, TitleDbEntry] | None:
+    loaded = _read_fresh_json_dict(cache_path, ttl_days)
+    if loaded is None:
+        return None
+    out: dict[str, TitleDbEntry] = {}
+    for k, v in loaded.items():
+        if not isinstance(k, str):
+            continue
+        if isinstance(v, str):
+            url = _valid_http_url(v)
+            if url is not None:
+                out[k] = {"cover_url": url}
+        elif isinstance(v, dict):
+            meta: TitleDbEntry = {}
+            url = _valid_http_url(v.get("cover_url"))
+            if url is not None:
+                meta["cover_url"] = url
+            release_date = parse_release_date(v.get("release_date"))
+            if release_date is not None:
+                meta["release_date"] = release_date
+            raw_pub = v.get("publisher")
+            if isinstance(raw_pub, str) and raw_pub.strip():
+                meta["publisher"] = raw_pub.strip()
+            if meta:
+                out[k] = meta
+    return out
+
+
+def _write_json_atomic(path: Path, data: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=path.parent)
     tmp_path = Path(tmp_name)
@@ -309,6 +423,19 @@ def _write_json_atomic(path: Path, data: Mapping[str, str]) -> None:
         raise
 
 
+async def _fetch_raw_titledb(client: httpx.AsyncClient) -> dict[str, Any]:
+    response = await client.get(
+        TITLEDB_URL,
+        headers={"Accept-Encoding": "gzip"},
+        timeout=TITLEDB_TIMEOUT_S,
+    )
+    response.raise_for_status()
+    raw = response.json()
+    if not isinstance(raw, dict):
+        raise ValueError("TitleDB payload is not a JSON object")
+    return raw
+
+
 async def load_or_fetch_index(
     cache_path: Path,
     client: httpx.AsyncClient,
@@ -319,17 +446,28 @@ async def load_or_fetch_index(
     if cached is not None:
         return cached
 
-    response = await client.get(
-        TITLEDB_URL,
-        headers={"Accept-Encoding": "gzip"},
-        timeout=TITLEDB_TIMEOUT_S,
-    )
-    response.raise_for_status()
-    raw = response.json()
-    if not isinstance(raw, dict):
-        raise ValueError("TitleDB payload is not a JSON object")
-
+    raw = await _fetch_raw_titledb(client)
     index = parse_titledb_index(raw)
+    _write_json_atomic(cache_path, index)
+    return index
+
+
+async def load_or_fetch_metadata_index(
+    cache_path: Path,
+    client: httpx.AsyncClient,
+    ttl_days: int = 7,
+) -> dict[str, TitleDbEntry]:
+    """Return ``{canonical_title: TitleDbEntry}`` index, caching on disk.
+
+    Gracefully reads legacy ``{canonical_title: cover_url}`` cache files so
+    upgrading an existing install never crashes.
+    """
+    cached = _read_fresh_metadata_cache(cache_path, ttl_days)
+    if cached is not None:
+        return cached
+
+    raw = await _fetch_raw_titledb(client)
+    index = parse_titledb_metadata(raw)
     _write_json_atomic(cache_path, index)
     return index
 
@@ -409,20 +547,20 @@ def _cover_key(title: str) -> str:
     return " ".join(normalized)
 
 
-def _build_normalized_index(index: Mapping[str, str]) -> dict[str, str]:
-    normalized: dict[str, str] = {}
-    for key, url in index.items():
+def _build_normalized_index[T](index: Mapping[str, T]) -> dict[str, T]:
+    normalized: dict[str, T] = {}
+    for key, value in index.items():
         norm = _cover_key(key)
         if norm:
-            normalized.setdefault(norm, url)
+            normalized.setdefault(norm, value)
     return normalized
 
 
-def _lookup_in_index(
+def _lookup_in_index[T](
     canonical_title: str,
-    index: Mapping[str, str],
-    normalized_index: Mapping[str, str] | None = None,
-) -> str | None:
+    index: Mapping[str, T],
+    normalized_index: Mapping[str, T] | None = None,
+) -> T | None:
     direct = index.get(canonical_title)
     if direct is not None:
         return direct
@@ -520,7 +658,7 @@ def _pick_og_url(conn: sqlite3.Connection, canonical_title: str, platform: str) 
 
 async def enrich_missing_covers(
     conn: sqlite3.Connection,
-    index: Mapping[str, str],
+    index: Mapping[str, str | TitleDbEntry],
     *,
     og_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
     max_og_fetches: int = 150,
@@ -539,7 +677,7 @@ async def enrich_missing_covers(
         # TitleDB only indexes Switch 1 eShop titles; never match Switch 2 games
         # against Switch 1 box art (let them fall through to store OG fallback).
         url = (
-            _valid_http_url(_lookup_in_index(canonical_title, index, normalized_index))
+            _extract_cover_url(_lookup_in_index(canonical_title, index, normalized_index))
             if platform != "SWITCH2"
             else None
         )
@@ -608,6 +746,84 @@ async def enrich_missing_covers(
     )
 
 
+def backfill_titledb_metadata(
+    conn: sqlite3.Connection,
+    index: Mapping[str, str | TitleDbEntry],
+) -> int:
+    """Backfill ``game.release_date`` and ``game.publisher`` for Switch 1 games.
+
+    Runs independently of cover presence so games that already have a
+    ``cover_url`` or listing ``image_url`` still receive TitleDB metadata.
+    Never overwrites existing non-empty values and skips ``SWITCH2`` games.
+    Returns the number of distinct Switch 1 games updated.
+    """
+    rows = conn.execute(
+        """
+        SELECT
+            canonical_title,
+            platform,
+            MAX(CASE WHEN release_date IS NULL OR TRIM(release_date) = '' THEN 1 ELSE 0 END) AS needs_date,
+            MAX(CASE WHEN publisher IS NULL OR TRIM(publisher) = '' THEN 1 ELSE 0 END) AS needs_pub
+        FROM game
+        WHERE platform != 'SWITCH2'
+        GROUP BY canonical_title, platform
+        HAVING needs_date = 1 OR needs_pub = 1
+        ORDER BY canonical_title, platform
+        """
+    ).fetchall()
+    if not rows:
+        return 0
+
+    normalized_index = _build_normalized_index(index)
+    updates: list[tuple[str | None, str | None, str, str, str | None, str | None]] = []
+
+    for row in rows:
+        canonical_title = str(row[0])
+        platform = str(row[1])
+        needs_date = bool(row[2])
+        needs_pub = bool(row[3])
+        entry = _lookup_in_index(canonical_title, index, normalized_index)
+        if not isinstance(entry, Mapping):
+            continue
+        release_date = parse_release_date(entry.get("release_date")) if needs_date else None
+        raw_pub = entry.get("publisher") if needs_pub else None
+        publisher = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
+        if release_date is None and publisher is None:
+            continue
+        updates.append((release_date, publisher, canonical_title, platform, release_date, publisher))
+
+    if not updates:
+        return 0
+
+    started_tx = conn.isolation_level is None and not conn.in_transaction
+    if started_tx:
+        conn.execute("BEGIN")
+    try:
+        conn.executemany(
+            """
+            UPDATE game
+            SET release_date = COALESCE(NULLIF(TRIM(release_date), ''), ?),
+                publisher = COALESCE(NULLIF(TRIM(publisher), ''), ?)
+            WHERE canonical_title = ? AND platform = ?
+              AND (
+                (? IS NOT NULL AND (release_date IS NULL OR TRIM(release_date) = ''))
+                OR (? IS NOT NULL AND (publisher IS NULL OR TRIM(publisher) = ''))
+              )
+            """,
+            updates,
+        )
+        if started_tx:
+            conn.execute("COMMIT")
+        else:
+            conn.commit()
+    except Exception:
+        if started_tx:
+            conn.execute("ROLLBACK")
+        raise
+
+    return len(updates)
+
+
 async def run(run_id: int) -> int:
     conn = db.connect()
     db.ensure_schema(conn)
@@ -620,10 +836,10 @@ async def run(run_id: int) -> int:
             follow_redirects=True,
             headers={"User-Agent": _USER_AGENT},
         ) as client:
-            index: dict[str, str] = {}
+            index: dict[str, TitleDbEntry] = {}
             try:
-                index = await load_or_fetch_index(cache_path, client)
-                events.warning(f"Loaded {len(index)} official Switch covers from TitleDB.")
+                index = await load_or_fetch_metadata_index(cache_path, client)
+                events.warning(f"Loaded {len(index)} official Switch titles from TitleDB.")
             except (httpx.HTTPError, OSError, ValueError) as exc:
                 events.warning(f"Could not load TitleDB cover index ({exc}); falling back to store pages.")
 
@@ -638,6 +854,12 @@ async def run(run_id: int) -> int:
                     f"Covers updated: {stats.updated}/{stats.missing} missing games "
                     f"({stats.matched_titledb} from TitleDB, {stats.matched_og} from store pages)."
                 )
+            if index:
+                meta_updated = backfill_titledb_metadata(conn, index)
+                if meta_updated:
+                    events.warning(
+                        f"TitleDB metadata updated: {meta_updated} games (release date / publisher)."
+                    )
     except Exception as exc:  # noqa: BLE001 - worker must never leave run unfinished
         events.warning(f"Cover fetch stopped early: {exc}")
     finally:

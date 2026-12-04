@@ -159,9 +159,12 @@ export async function loadWatch() {
     next = ADMIN ? await api("/api/watchlist") : await evaluateLocalList(readLocalItems());
   } catch (err) {
     if (seq !== watchSeq) return;
-    $("watch").innerHTML =
-      `<div class="notice error" role="alert"><div><b>Could not read the watchlist.</b> ` +
-      `${esc(err.message)}</div></div>`;
+    const watchEl = $("watch");
+    if (watchEl) {
+      watchEl.innerHTML =
+        `<div class="notice error" role="alert"><div><b>Could not read the watchlist.</b> ` +
+        `${esc(err.message)}</div></div>`;
+    }
     return;
   }
   if (seq !== watchSeq) return;
@@ -170,6 +173,7 @@ export async function loadWatch() {
 }
 
 export function paintWatch() {
+  if (!$("watch")) return;
   const hits = watched.filter((w) => w.hit);
   // The tab title carries the count, so a hit is visible from another tab.
   document.title = (hits.length ? `(${hits.length}) ` : "") + "SwitchDeals India — Switch & Switch 2 Physical Game Prices";
@@ -413,8 +417,10 @@ export async function dropWatch(game, platform) {
   // "Remove" deletes the very button that had focus, which drops a keyboard
   // user onto <body>. Undo is the natural next stop, so land there instead.
   // (Unwatching via ☆ in the table keeps its button, so focus is left alone.)
-  if (!document.activeElement || document.activeElement === document.body) $("undoWatch").focus();
-  $("undoWatch").addEventListener("click", async () => {
+  const undoBtn = $("undoWatch");
+  if (!undoBtn) return;
+  if (!document.activeElement || document.activeElement === document.body) undoBtn.focus();
+  undoBtn.addEventListener("click", async () => {
     watchNote("");
     try {
       // The condition explicitly: the entry was deleted, so the server has no
@@ -433,9 +439,11 @@ let watchNoteTimer;
  *  one, so a quick second action never leaves a stale "Undo" pointing at the
  *  wrong game. ``html`` must already be escaped. */
 export function watchNote(html, ms = 4000) {
+  const el = $("watchNote");
+  if (!el) return;
   clearTimeout(watchNoteTimer);
-  $("watchNote").innerHTML = html;
-  if (html) watchNoteTimer = setTimeout(() => { $("watchNote").innerHTML = ""; }, ms);
+  el.innerHTML = html;
+  if (html) watchNoteTimer = setTimeout(() => { el.innerHTML = ""; }, ms);
 }
 
 /** Re-label every ☆ for one game wherever it appears, without repainting the

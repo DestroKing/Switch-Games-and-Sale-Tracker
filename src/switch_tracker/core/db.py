@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS game (
   platform        TEXT NOT NULL,
   region          TEXT NOT NULL,
   cover_url       TEXT,
+  release_date    TEXT,
+  publisher       TEXT,
   UNIQUE (canonical_title, platform, region)
 );
 
@@ -214,6 +216,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     game_columns = {row[1] for row in conn.execute("PRAGMA table_info(game)")}
     if game_columns and "cover_url" not in game_columns:
         conn.execute("ALTER TABLE game ADD COLUMN cover_url TEXT")
+    if game_columns and "release_date" not in game_columns:
+        conn.execute("ALTER TABLE game ADD COLUMN release_date TEXT")
+    if game_columns and "publisher" not in game_columns:
+        conn.execute("ALTER TABLE game ADD COLUMN publisher TEXT")
 
     # Hobbyall's Switch copies ship with JP cover art; older scrapes defaulted
     # untagged Hobbyall listings to 'IN'. Reclassify them idempotently on open.
@@ -224,6 +230,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ).fetchone()
     ):
         conn.execute("UPDATE listing SET region = 'JP' WHERE store_id = 'hobbyall' AND region = 'IN'")
+
+    # CeX India serves a generic "24 Month Warranty" badge (in_badge.png) instead of
+    # box art; clear legacy rows so real TitleDB/store covers are used instead.
+    if (
+        columns
+        and conn.execute(
+            "SELECT 1 FROM listing WHERE LOWER(image_url) LIKE '%/in_badge.png' LIMIT 1"
+        ).fetchone()
+    ):
+        conn.execute("UPDATE listing SET image_url = NULL WHERE LOWER(image_url) LIKE '%/in_badge.png'")
 
 
 #: How many backups to keep. A week of daily collections; each is one

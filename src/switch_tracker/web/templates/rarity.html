@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="Spot scarce, pre-owned-only, restocked, and out-of-print Nintendo Switch and Switch 2 physical cartridges in India.">
+<meta property="og:title" content="Rarity Radar — SwitchDeals India">
+<meta property="og:description" content="Track drying-up, pre-owned-only, and out-of-print Nintendo Switch and Switch 2 physical games across Indian retail stores.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Rarity Radar — SwitchDeals India">
+<meta name="twitter:description" content="Spot scarce, pre-owned-only, and out-of-print Switch &amp; Switch 2 cartridges in India.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0f1a'/%3E%3Crect x='4' y='5' width='10' height='22' rx='4' fill='%23e60012'/%3E%3Crect x='18' y='5' width='10' height='22' rx='4' fill='%230ab9e6'/%3E%3Ccircle cx='9' cy='12' r='2' fill='%23ffffff'/%3E%3Ccircle cx='23' cy='20' r='2' fill='%23ffffff'/%3E%3C/svg%3E">
+<title>Rarity Radar — SwitchDeals India</title>
+<link rel="stylesheet" href="{{ base }}/static/app.css?v={{ asset_version }}">
+</head>
+<body data-admin='{{ admin | tojson }}' data-base="{{ base }}">
+<a class="skip-link" href="#rarityMain">Skip to Rarity Radar</a>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true" focusable="false">
+      <rect x="2" y="3" width="10" height="22" rx="4.5" class="joy-left"/>
+      <rect x="16" y="3" width="10" height="22" rx="4.5" class="joy-right"/>
+      <circle cx="7" cy="10" r="2" class="joy-stick"/>
+      <circle cx="21" cy="18" r="2" class="joy-stick"/>
+    </svg>
+    <a class="brand-home" href="{{ base }}/">SwitchDeals India</a>
+  </div>
+  <nav class="primary-nav" aria-label="Primary">
+    <a href="{{ base }}/" class="nav-link">Deals</a>
+    <a href="{{ base }}/rarity" class="nav-link" aria-current="page">Rarity Radar</a>
+  </nav>
+  <span class="spacer"></span>
+  <span class="stamp" id="stamp"></span>
+  <button type="button" class="theme-toggle" id="themeToggle" aria-label="Switch to light theme" aria-pressed="false">☀ Light</button>
+</header>
+
+<main class="wrap rarity-wrap" id="rarityMain" tabindex="-1">
+  <section class="rarity-hero" aria-labelledby="rarityHeading">
+    <div class="rarity-hero-row">
+      <h1 id="rarityHeading">Rarity Radar</h1>
+      <span class="rarity-meta" id="rarityMeta"></span>
+    </div>
+    <p class="rarity-note">Based on tracked Indian retail stock and release age — not official Nintendo print numbers.</p>
+  </section>
+
+  <div class="rarity-tabs" id="rarityTabs" role="tablist" aria-label="Rarity views">
+    <button type="button" class="rarity-tab" role="tab" id="tab-buy_soon" data-tab="buy_soon" aria-selected="true" aria-controls="rarityGrid">
+      <span class="tab-label">Buy Soon</span>
+      <span class="tab-count" data-count="buy_soon">—</span>
+    </button>
+    <button type="button" class="rarity-tab" role="tab" id="tab-pre_owned" data-tab="pre_owned" aria-selected="false" aria-controls="rarityGrid">
+      <span class="tab-label">Pre-Owned Only</span>
+      <span class="tab-count" data-count="pre_owned">—</span>
+    </button>
+    <button type="button" class="rarity-tab" role="tab" id="tab-oop" data-tab="oop" aria-selected="false" aria-controls="rarityGrid">
+      <span class="tab-label">OOP Classics</span>
+      <span class="tab-count" data-count="oop">—</span>
+    </button>
+    <button type="button" class="rarity-tab" role="tab" id="tab-restocked" data-tab="restocked" aria-selected="false" aria-controls="rarityGrid">
+      <span class="tab-label">Restocked</span>
+      <span class="tab-count" data-count="restocked">—</span>
+    </button>
+    <button type="button" class="rarity-tab" role="tab" id="tab-gone" data-tab="gone" aria-selected="false" aria-controls="rarityGrid">
+      <span class="tab-label">Recently Gone</span>
+      <span class="tab-count" data-count="gone">—</span>
+    </button>
+    <button type="button" class="rarity-tab" role="tab" id="tab-low_supply" data-tab="low_supply" aria-selected="false" aria-controls="rarityGrid">
+      <span class="tab-label">Low Supply (SW2)</span>
+      <span class="tab-count" data-count="low_supply">—</span>
+    </button>
+    <button type="button" class="rarity-tab" role="tab" id="tab-niche" data-tab="niche" aria-selected="false" aria-controls="rarityGrid">
+      <span class="tab-label">Niche &amp; Budget</span>
+      <span class="tab-count" data-count="niche">—</span>
+    </button>
+  </div>
+
+  <div class="toolbar rarity-toolbar">
+    <div class="searchwrap">
+      <input type="search" id="rarityQ" aria-label="Search scarce titles"
+             placeholder="Search titles — try xenoblade, astral, metroid">
+      <kbd aria-hidden="true">/</kbd>
+    </div>
+    <div class="seg" id="rarityPlatform" role="group" aria-label="Console">
+      <button type="button" data-v="" aria-pressed="true">Both</button>
+      <button type="button" data-v="SWITCH" aria-pressed="false">Switch</button>
+      <button type="button" data-v="SWITCH2" aria-pressed="false">Switch 2</button>
+    </div>
+    <select id="raritySort" class="rarity-sort" aria-label="Sort by">
+      <option value="scarce:desc">Sort: Most scarce</option>
+      <option value="price:asc">Sort: Price low → high</option>
+      <option value="price:desc">Sort: Price high → low</option>
+      <option value="age:desc">Sort: Oldest release</option>
+      <option value="title:asc">Sort: Title A–Z</option>
+    </select>
+    <span class="sub count rarity-count" id="rarityCount" aria-live="polite"></span>
+  </div>
+
+  <div id="rarityError" aria-live="assertive"></div>
+  <div id="rarityGrid" role="tabpanel" aria-labelledby="tab-buy_soon"></div>
+  <div id="rarityMore"></div>
+
+  <footer class="site-footer">
+    <p>Prices are updated daily across Indian and international import stores. Import estimates include ~31% Indian customs duty before international shipping. Verify stock and final checkout price on the retailer’s site.</p>
+    <p class="footer-note">SwitchDeals India is an independent, fan-run tracker not affiliated with Nintendo or any listed retailer. Store owner? <a href="https://github.com/DestroKing/Switch-Games-and-Sale-Tracker/issues" target="_blank" rel="noopener noreferrer">Contact us</a> to update or opt out.</p>
+  </footer>
+</main>
+
+<button type="button" class="back-to-top" id="backToTop" hidden aria-label="Back to top">↑ Top</button>
+
+<dialog class="game-drawer" id="gameDrawer" aria-labelledby="drawerTitle">
+  <div class="drawer-panel">
+    <header class="drawer-header" id="drawerHeader"></header>
+    <div class="drawer-body">
+      <section class="drawer-section" aria-labelledby="drawerHistoryHead">
+        <h3 id="drawerHistoryHead">Price history</h3>
+        <div id="drawerChart"></div>
+      </section>
+      <section class="drawer-section" aria-labelledby="drawerOffersHead">
+        <h3 id="drawerOffersHead">Store offers</h3>
+        <div id="drawerOffers"></div>
+      </section>
+    </div>
+  </div>
+</dialog>
+
+<script type="module" src="{{ base }}/static/js/rarity.js?v={{ asset_version }}"></script>
+</body>
+</html>

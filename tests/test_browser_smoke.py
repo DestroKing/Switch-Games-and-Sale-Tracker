@@ -272,12 +272,15 @@ class _NetworkAudit:
         if parsed.path == "/api/game-history":
             self.game_history_statuses.append(response.status)
 
-    def assert_clean(self) -> None:
+    def assert_clean(self, *, require_main: bool = True) -> None:
         assert self.console_errors == [], f"Console errors: {self.console_errors}"
         assert self.page_errors == [], f"Uncaught page errors: {self.page_errors}"
         assert self.bad_responses == [], f"Local HTTP >= 400 responses: {self.bad_responses}"
-        assert "/static/js/main.js" in self.js_modules
-        assert len(self.js_modules) >= 10, f"Expected all ES modules loaded, got: {sorted(self.js_modules)}"
+        if require_main:
+            assert "/static/js/main.js" in self.js_modules
+            assert len(self.js_modules) >= 10, (
+                f"Expected all ES modules loaded, got: {sorted(self.js_modules)}"
+            )
         for path, statuses in self.js_modules.items():
             assert statuses[0] == 200, f"Initial load of {path} did not return 200: {statuses}"
             assert all(s in (200, 304) for s in statuses), f"Unexpected status for {path}: {statuses}"
@@ -626,3 +629,323 @@ def test_cloud_anonymous_local_watchlist(cloud_live_server: str, chromium_browse
         audit.assert_clean()
     finally:
         context.close()
+
+
+def _seed_rarity_fixture_db(tmp_path: Path) -> Path:
+    """Populate an isolated tracker.db with games covering all 6 Rarity Radar tabs."""
+    db_path = tmp_path / "tracker.db"
+    conn = db.connect(db_path)
+    db.ensure_schema(conn)
+
+    now = datetime.now(UTC)
+    run1_at = (now - timedelta(days=5)).isoformat(timespec="seconds")
+    run2_at = (now - timedelta(hours=2)).isoformat(timespec="seconds")
+
+    stores = [
+        ("gameloot", "GameLoot", "https://gameloot.in", "WOOCOMMERCE", "INR", 2, 1),
+        ("nistore", "NI Gaming Store", "https://nistore.in", "WOOCOMMERCE", "INR", 2, 1),
+        ("nekavo", "NEKAVO", "https://nekavo.com", "WOOCOMMERCE", "INR", 2, 1),
+        ("playasia", "Play-Asia", "https://www.play-asia.com", "PLAYASIA", "USD", 3, 1),
+    ]
+    conn.executemany("INSERT INTO store VALUES (?, ?, ?, ?, ?, ?, ?)", stores)
+
+    conn.execute("INSERT INTO run (id, started_at, finished_at) VALUES (1, ?, ?)", (run1_at, run1_at))
+    conn.execute("INSERT INTO run (id, started_at, finished_at) VALUES (2, ?, ?)", (run2_at, run2_at))
+    for run_id in (1, 2):
+        for sid in ("gameloot", "nistore", "nekavo", "playasia"):
+            conn.execute(
+                "INSERT INTO run_store (run_id, store_id, status, listings_found, duration_ms) "
+                "VALUES (?, ?, 'ok', 5, 100)",
+                (run_id, sid),
+            )
+
+    def add_game(title: str, platform: str, release_date: str | None, publisher: str | None) -> int:
+        cur = conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, release_date, publisher) "
+            "VALUES (?, ?, 'IN', ?, ?)",
+            (title, platform, release_date, publisher),
+        )
+        assert cur.lastrowid is not None
+        return int(cur.lastrowid)
+
+    def add_listing(
+        store_id: str,
+        sku: str,
+        game_id: int,
+        raw_title: str,
+        *,
+        platform: str = "SWITCH",
+        condition: str = "NEW",
+    ) -> int:
+        cur = conn.execute(
+            "INSERT INTO listing "
+            "(store_id, sku, game_id, url, raw_title, platform, region, condition, first_seen, last_seen) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'IN', ?, ?, ?)",
+            (
+                store_id,
+                sku,
+                game_id,
+                f"https://{store_id}.example/{sku}",
+                raw_title,
+                platform,
+                condition,
+                run1_at,
+                run2_at,
+            ),
+        )
+        assert cur.lastrowid is not None
+        return int(cur.lastrowid)
+
+    def add_pp(lid: int, run_id: int, ts: str, price: float, in_stock: int) -> None:
+        conn.execute(
+            "INSERT INTO price_point "
+            "(listing_id, run_id, captured_at, native_currency, native_price, inr_price, in_stock) "
+            "VALUES (?, ?, ?, 'INR', ?, ?, ?)",
+            (lid, run_id, ts, price, price, in_stock),
+        )
+
+    # 1. Pre-Owned Only + OOP + Buy Soon: Astral Chain
+    g_po = add_game("astral chain", "SWITCH", "2019-08-30", "Nintendo")
+    l_po_used = add_listing("gameloot", "ac-used", g_po, "Astral Chain (Pre-Owned)", condition="PRE_OWNED")
+    l_po_oos = add_listing("nistore", "ac-new", g_po, "Astral Chain", condition="NEW")
+    add_pp(l_po_used, 1, run1_at, 3200.0, 1)
+    add_pp(l_po_used, 2, run2_at, 3499.0, 1)
+    add_pp(l_po_oos, 1, run1_at, 4199.0, 0)
+    add_pp(l_po_oos, 2, run2_at, 4199.0, 0)
+
+    # 2. Vanishing + OOP + Buy Soon + Price Premium + Cheaper Import: Xenoblade Chronicles 2
+    g_van = add_game("xenoblade chronicles 2", "SWITCH", "2017-12-01", "Nintendo")
+    l_van_ni = add_listing("nistore", "xb2-ni", g_van, "Xenoblade Chronicles 2")
+    l_van_gl = add_listing("gameloot", "xb2-gl", g_van, "Xenoblade Chronicles 2")
+    l_van_pa = add_listing("playasia", "xb2-pa", g_van, "Xenoblade Chronicles 2")
+    add_pp(l_van_ni, 1, run1_at, 4000.0, 1)
+    add_pp(l_van_ni, 2, run2_at, 6500.0, 1)
+    add_pp(l_van_gl, 1, run1_at, 4200.0, 1)
+    add_pp(l_van_gl, 2, run2_at, 4200.0, 0)
+    add_pp(l_van_pa, 2, run2_at, 3800.0, 1)
+
+    # 3. Restocked: Metroid Dread (1 store in run 1 -> 3 stores in run 2)
+    g_rest = add_game("metroid dread", "SWITCH", "2021-10-08", "Nintendo")
+    l_r1 = add_listing("gameloot", "md-1", g_rest, "Metroid Dread")
+    l_r2 = add_listing("nistore", "md-2", g_rest, "Metroid Dread")
+    l_r3 = add_listing("nekavo", "md-3", g_rest, "Metroid Dread")
+    add_pp(l_r1, 1, run1_at, 4299.0, 1)
+    add_pp(l_r1, 2, run2_at, 4299.0, 1)
+    add_pp(l_r2, 1, run1_at, 4399.0, 0)
+    add_pp(l_r2, 2, run2_at, 4399.0, 1)
+    add_pp(l_r3, 1, run1_at, 4499.0, 0)
+    add_pp(l_r3, 2, run2_at, 4499.0, 1)
+
+    # 4. Recently Gone + Import fallback: Bayonetta 2
+    g_gone = add_game("bayonetta 2", "SWITCH", "2018-02-16", "Nintendo")
+    l_g_in = add_listing("gameloot", "b2-in", g_gone, "Bayonetta 2")
+    l_g_pa = add_listing("playasia", "b2-pa", g_gone, "Bayonetta 2")
+    add_pp(l_g_in, 1, run1_at, 3999.0, 1)
+    add_pp(l_g_in, 2, run2_at, 3999.0, 0)
+    add_pp(l_g_pa, 2, run2_at, 4000.0, 1)
+
+    # 5. Low Supply (SW2) + Buy Soon: Mario Kart World
+    g_sw2 = add_game("mario kart world", "SWITCH2", "2025-06-05", "Nintendo")
+    l_sw2 = add_listing("nistore", "mkw-1", g_sw2, "Mario Kart World", platform="SWITCH2")
+    add_pp(l_sw2, 1, run1_at, 5499.0, 1)
+    add_pp(l_sw2, 2, run2_at, 5499.0, 1)
+
+    conn.commit()
+    conn.close()
+    return db_path
+
+
+@pytest.fixture
+def rarity_cloud_live_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    monkeypatch.setenv("TRACKER_DATA_DIR", str(tmp_path))
+    paths.data_dir.cache_clear()
+    deps.reset()
+
+    db_path = _seed_rarity_fixture_db(tmp_path)
+    conn = db.connect(db_path)
+    sock: socket.socket | None = None
+    server: uvicorn.Server | None = None
+    thread: threading.Thread | None = None
+    try:
+
+        def forbid_spawn(command: list[str]) -> int:
+            raise AssertionError(f"Browser smoke test must never spawn a worker: {command}")
+
+        launcher = RunLauncher(conn, PidLock(tmp_path / "run.lock"), spawn=forbid_spawn, db_lock=deps.db_lock)
+
+        sock, port = _bind_ephemeral_socket()
+        monkeypatch.setenv("TRACKER_MODE", "cloud")
+        monkeypatch.setenv("TRACKER_PUBLIC_HOST", f"127.0.0.1:{port}")
+        monkeypatch.setenv("TRACKER_ADMIN_TOKEN", "0123456789abcdefghijklmnopqrstuvwxyzABCD")
+
+        app = create_app(port)
+        app.dependency_overrides[deps.get_conn] = lambda: conn
+        app.dependency_overrides[deps.get_launcher] = lambda: launcher
+
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        server = uvicorn.Server(config)
+        server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+
+        deadline = time.monotonic() + 10.0
+        while not server.started and time.monotonic() < deadline:
+            if not thread.is_alive():
+                raise RuntimeError("uvicorn test server exited before starting")
+            time.sleep(0.05)
+        assert server.started, "uvicorn test server did not start within 10s"
+
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        if server is not None:
+            server.should_exit = True
+        if thread is not None:
+            thread.join(timeout=5)
+        if sock is not None:
+            sock.close()
+        conn.close()
+        deps.reset()
+        paths.data_dir.cache_clear()
+
+
+def test_rarity_radar_page(rarity_cloud_live_server: str, chromium_browser: Browser) -> None:
+    # Desktop (1280px) full flow: nav / -> /rarity -> /, tabs, search, sort, drawer, watch, theme.
+    desktop_ctx = chromium_browser.new_context(viewport={"width": 1280, "height": 800})
+    try:
+        page = desktop_ctx.new_page()
+        audit = _NetworkAudit(rarity_cloud_live_server)
+        audit.attach(page)
+
+        page.goto(rarity_cloud_live_server, wait_until="networkidle")
+        expect(page.locator('header.topbar nav.primary-nav a[href="/rarity"]')).to_be_visible()
+        expect(page.locator('#quickPills a.nav-pill[href="/rarity"]')).to_be_visible()
+        _assert_no_horizontal_overflow(page)
+
+        # Navigate from Deals to Rarity Radar via topbar nav.
+        page.locator('header.topbar nav.primary-nav a[href="/rarity"]').click()
+        page.wait_for_load_state("networkidle")
+        expect(page).to_have_url(re.compile(r"/rarity$"))
+        expect(page.locator("#rarityHeading")).to_have_text("Rarity Radar")
+        expect(page.locator('header.topbar nav.primary-nav a[aria-current="page"]')).to_have_text(
+            "Rarity Radar"
+        )
+
+        # All tabs render with live counts and default Buy Soon shows active NEW vanishing games.
+        expect(page.locator('#rarityTabs .tab-count[data-count="buy_soon"]')).to_have_text("1")
+        expect(page.locator('#rarityTabs .tab-count[data-count="pre_owned"]')).to_have_text("1")
+        expect(page.locator('#rarityTabs .tab-count[data-count="oop"]')).to_have_text("2")
+        expect(page.locator('#rarityTabs .tab-count[data-count="restocked"]')).to_have_text("1")
+        expect(page.locator('#rarityTabs .tab-count[data-count="gone"]')).to_have_text("1")
+        expect(page.locator('#rarityTabs .tab-count[data-count="low_supply"]')).to_have_text("1")
+
+        cards = page.locator("#rarityGrid .rarity-card")
+        expect(cards).to_have_count(1)
+        expect(page.locator("#rarityGrid .price-warn")).to_contain_text("above tracked low")
+        expect(page.locator("#rarityGrid .import-tip")).to_contain_text("Cheaper to import")
+        _assert_no_horizontal_overflow(page)
+
+        # Switching tabs updates cards cleanly.
+        page.locator('#rarityTabs button[data-tab="pre_owned"]').click()
+        expect(cards).to_have_count(1)
+        expect(cards.first).to_contain_text("Astral Chain")
+
+        page.locator('#rarityTabs button[data-tab="gone"]').click()
+        expect(cards).to_have_count(1)
+        expect(cards.first).to_contain_text("Bayonetta 2")
+        expect(cards.first).to_contain_text("Sold out in India")
+        expect(cards.first).to_contain_text("Import fallback")
+
+        page.locator('#rarityTabs button[data-tab="low_supply"]').click()
+        expect(cards).to_have_count(1)
+        expect(cards.first).to_contain_text("Mario Kart World")
+
+        page.locator('#rarityTabs button[data-tab="oop"]').click()
+        expect(cards).to_have_count(2)
+
+        # Search narrows cards and clearing restores them.
+        page.locator("#rarityQ").fill("xenoblade")
+        expect(cards).to_have_count(1)
+        expect(cards.first).to_contain_text("Xenoblade Chronicles 2")
+        page.locator("#rarityQ").fill("")
+        expect(cards).to_have_count(2)
+
+        # Sort reorders cards cleanly.
+        page.locator("#raritySort").select_option("title:asc")
+        expect(cards.first.locator(".game-card-title")).to_contain_text("Astral Chain")
+        page.locator("#raritySort").select_option("price:desc")
+        expect(cards.first.locator(".game-card-title")).to_contain_text("Xenoblade Chronicles 2")
+
+        # Clicking a card opens #gameDrawer with SVG chart + store offers.
+        cards.first.locator("button.open-drawer").click()
+        dialog = page.locator("dialog#gameDrawer")
+        expect(dialog).to_be_visible()
+        expect(page.locator("#drawerChart svg.history-svg")).to_be_visible()
+        expect(page.locator("#drawerOffers table.drawer-offers tbody tr")).to_have_count(3)
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+
+        # 1-click Watch toggles cleanly in browser-local watchlist.
+        watch_btn = cards.first.locator("button.watch")
+        expect(watch_btn).to_contain_text("☆ Watch")
+        watch_btn.click()
+        expect(watch_btn).to_contain_text("★ Watching")
+        stored = page.evaluate(
+            "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
+        )
+        assert len(stored) == 1
+        watch_btn.click()
+        expect(watch_btn).to_contain_text("☆ Watch")
+        stored_after = page.evaluate(
+            "() => JSON.parse(localStorage.getItem('switch-tracker:watchlist:v1') || '[]')"
+        )
+        assert stored_after == []
+
+        # Theme toggle switches to light, persists back to Deals (/), then returns to dark.
+        theme_btn = page.locator("#themeToggle")
+        assert page.evaluate("() => document.documentElement.dataset.theme") == "dark"
+        theme_btn.click()
+        assert page.evaluate("() => document.documentElement.dataset.theme") == "light"
+        _assert_no_horizontal_overflow(page)
+
+        page.locator('header.topbar nav.primary-nav a[href="/"]').click()
+        page.wait_for_load_state("networkidle")
+        assert page.evaluate("() => document.documentElement.dataset.theme") == "light"
+        page.locator("#themeToggle").click()
+        assert page.evaluate("() => document.documentElement.dataset.theme") == "dark"
+
+        assert "/static/js/rarity.js" in audit.js_modules
+        assert "/api/rarity" in audit.requested_paths
+        assert "/api/watchlist" not in audit.requested_paths
+        _assert_no_horizontal_overflow(page)
+        audit.assert_clean(require_main=False)
+    finally:
+        desktop_ctx.close()
+
+    # Mobile (390px) verification: zero overflow, tabs, drawer, and theme toggle.
+    mobile_ctx = chromium_browser.new_context(viewport={"width": 390, "height": 844})
+    try:
+        page = mobile_ctx.new_page()
+        audit = _NetworkAudit(rarity_cloud_live_server)
+        audit.attach(page)
+
+        page.goto(f"{rarity_cloud_live_server}/rarity", wait_until="networkidle")
+        expect(page.locator("#rarityGrid .rarity-card")).to_have_count(1)
+        _assert_no_horizontal_overflow(page)
+
+        page.locator('#rarityTabs button[data-tab="restocked"]').click()
+        expect(page.locator("#rarityGrid .rarity-card")).to_have_count(1)
+        expect(page.locator("#rarityGrid .rarity-card").first).to_contain_text("Metroid Dread")
+        _assert_no_horizontal_overflow(page)
+
+        page.locator("#rarityGrid .rarity-card button.open-drawer").first.click()
+        expect(page.locator("dialog#gameDrawer")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog#gameDrawer")).to_be_hidden()
+
+        assert "/static/js/rarity.js" in audit.js_modules
+        assert "/api/rarity" in audit.requested_paths
+        _assert_no_horizontal_overflow(page)
+        audit.assert_clean(require_main=False)
+    finally:
+        mobile_ctx.close()

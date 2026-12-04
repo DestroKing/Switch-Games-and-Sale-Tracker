@@ -54,6 +54,7 @@ _PLACEHOLDER_IMAGE_MARKERS = (
     "gray-pixel",
     "blank.gif",
     "spacer.gif",
+    "in_badge.png",
     "1x1",
 )
 

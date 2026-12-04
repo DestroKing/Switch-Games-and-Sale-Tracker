@@ -45,6 +45,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_GET = frozenset(
     {
         "/",
+        "/rarity",
         "/api/summary",
         "/api/health",
         "/api/movers",
@@ -53,6 +54,7 @@ PUBLIC_GET = frozenset(
         "/api/listings",
         "/api/history",
         "/api/game-history",
+        "/api/rarity",
     }
 )
 

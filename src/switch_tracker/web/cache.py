@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import threading
+import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -24,12 +25,17 @@ CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
 PRIVATE_CACHE_CONTROL = "private, no-cache"
 
 
+#: Per-process boot nonce so restarting the server after a code deploy or local
+#: edit immediately invalidates browser ETags instead of serving 304 for stale JSON.
+_BOOT_ID = uuid.uuid4().hex[:8]
+
+
 def data_version(conn: sqlite3.Connection) -> str:
     """Fast O(1) version token for the current database state.
 
-    Changes whenever a run starts/finishes, a price point or listing is added,
-    a store's enabled flag is toggled, or the UTC hour rolls over (affecting
-    ``STALE_AFTER_DAYS`` freshness).
+    Changes whenever the server restarts, a run starts/finishes, a price point,
+    listing, or game count changes (e.g. rematch), a store's enabled flag is
+    toggled, or the UTC hour rolls over (affecting ``STALE_AFTER_DAYS``).
     """
     with deps.db_lock:
         row = conn.execute(
@@ -39,6 +45,7 @@ def data_version(conn: sqlite3.Connection) -> str:
                 COALESCE((SELECT finished_at FROM run ORDER BY id DESC LIMIT 1), '') AS last_finished,
                 COALESCE((SELECT MAX(id) FROM price_point), 0) AS max_pp_id,
                 COALESCE((SELECT MAX(id) FROM listing), 0) AS max_listing_id,
+                COALESCE((SELECT COUNT(*) FROM game), 0) AS game_count,
                 COALESCE(
                     (SELECT GROUP_CONCAT(id, ',') FROM (SELECT id FROM store WHERE enabled = 1 ORDER BY id)),
                     ''
@@ -47,8 +54,8 @@ def data_version(conn: sqlite3.Connection) -> str:
         ).fetchone()
     hour_utc = datetime.now(UTC).strftime("%Y-%m-%dT%H")
     raw = (
-        f"{row['max_run_id']}|{row['last_finished']}|{row['max_pp_id']}|"
-        f"{row['max_listing_id']}|{row['enabled_stores']}|{hour_utc}"
+        f"{_BOOT_ID}|{row['max_run_id']}|{row['last_finished']}|{row['max_pp_id']}|"
+        f"{row['max_listing_id']}|{row['game_count']}|{row['enabled_stores']}|{hour_utc}"
     )
     return hashlib.blake2b(raw.encode("utf-8"), digest_size=8).hexdigest()
 

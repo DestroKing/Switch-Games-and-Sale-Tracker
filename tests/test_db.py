@@ -136,6 +136,29 @@ class TestExistingDatabase:
         columns = {r[1] for r in conn.execute("PRAGMA table_info(listing)")}
         assert "condition" in columns
 
+    def test_adds_game_metadata_columns_to_a_legacy_database(self, tmp_path: Path) -> None:
+        path = tmp_path / "legacy_game.db"
+        old = sqlite3.connect(path)
+        old.executescript(LEGACY_SCHEMA)
+        old.execute("INSERT INTO game (canonical_title, platform, region) VALUES ('hades', 'SWITCH', 'IN')")
+        old.commit()
+        old.close()
+
+        conn = db.connect(path)
+        db.ensure_schema(conn)
+        db.ensure_schema(conn)
+
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(game)")}
+        assert {"cover_url", "release_date", "publisher"} <= columns
+        row = conn.execute("SELECT canonical_title, cover_url, release_date, publisher FROM game").fetchone()
+        assert (row["canonical_title"], row["cover_url"], row["release_date"], row["publisher"]) == (
+            "hades",
+            None,
+            None,
+            None,
+        )
+        conn.close()
+
 
 class TestBackups:
     def test_keeps_only_the_newest_copies_and_nothing_else(self, fresh, tmp_path: Path) -> None:

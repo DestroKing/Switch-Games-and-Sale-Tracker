@@ -24,8 +24,8 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 
 from switch_tracker import paths
-from switch_tracker.core.models import Platform
-from switch_tracker.core.parse import MARKS, named_platform, normalise_title, platform_of
+from switch_tracker.core.models import Platform, ProductKind
+from switch_tracker.core.parse import MARKS, classify, named_platform, normalise_title, platform_of
 
 # Words that differ between shops' spellings of one game without changing which
 # game it is. Region words are here because Play-Asia writes them into the
@@ -236,6 +236,9 @@ def _words(text: str) -> list[str]:
         elif raw[i : i + 2] == ["day", "1"]:
             out.extend(("day", "one"))
             i += 2
+        elif raw[i : i + 2] in (["pocket", "monsters"], ["pocket", "monster"]):
+            out.append("pokemon")
+            i += 2
         else:
             out.append(raw[i])
             i += 1
@@ -436,10 +439,41 @@ def assign(
     check_data.py to list and an alias to settle.
     """
     aliases = aliases or {}
-    base: dict[int, tuple[str, str]] = {}
+    # Count listings whose title EXPLICITLY names Switch 1 vs Switch 2 so
+    # hint-only SWITCH listings (e.g. CeX India / Games The Shop filing a Switch 2
+    # exclusive under Switch 1 with no console in the title) can be promoted to
+    # SWITCH2 when >= 3 listings explicitly name SWITCH2 and 0 name SWITCH.
+    explicit_sw1: Counter[str] = Counter()
+    explicit_sw2: Counter[str] = Counter()
+    row_keys: list[tuple[sqlite3.Row, str, Platform | None]] = []
     for row in listings:
-        platform = platform_from_title(row["raw_title"], row["platform"])
+        # Un-match legacy accessory/hardware rows saved before newer classify() rules.
+        if classify(row["raw_title"], Platform.SWITCH, title=row["raw_title"]).kind in (
+            ProductKind.ACCESSORY,
+            ProductKind.HARDWARE,
+        ):
+            continue
         key = match_key(row["raw_title"])
+        named = named_platform(row["raw_title"]) if key else None
+        row_keys.append((row, key, named))
+        if key:
+            if named is Platform.SWITCH:
+                explicit_sw1[key] += 1
+            elif named is Platform.SWITCH2:
+                explicit_sw2[key] += 1
+
+    base: dict[int, tuple[str, str]] = {}
+    for row, key, named in row_keys:
+        platform = platform_from_title(row["raw_title"], row["platform"])
+        if (
+            platform == "SWITCH"
+            and named is None
+            and (
+                (explicit_sw2[key] >= 3 and explicit_sw1[key] == 0)
+                or (explicit_sw2[key] >= 10 and explicit_sw1[key] <= 1)
+            )
+        ):
+            platform = "SWITCH2"
         # UNKNOWN platform is not a game we can compare; matching it would
         # group a PS5 title with its Switch namesake.
         if key and platform != "UNKNOWN":
@@ -519,9 +553,19 @@ def rematch(conn: sqlite3.Connection, aliases: Mapping[str, str] | None = None) 
     assigned = assign(listings, aliases)
     keyed = [(lid, key, platform, region_of[lid]) for lid, (key, platform) in assigned.items()]
     relabelled = [
-        (platform_from_title(row["raw_title"], row["platform"]), row["id"])
+        (
+            assigned[row["id"]][1]
+            if row["id"] in assigned
+            else platform_from_title(row["raw_title"], row["platform"]),
+            row["id"],
+        )
         for row in listings
-        if platform_from_title(row["raw_title"], row["platform"]) != stored_platform[row["id"]]
+        if (
+            assigned[row["id"]][1]
+            if row["id"] in assigned
+            else platform_from_title(row["raw_title"], row["platform"])
+        )
+        != stored_platform[row["id"]]
     ]
 
     conn.execute("BEGIN")
@@ -546,14 +590,22 @@ def rematch(conn: sqlite3.Connection, aliases: Mapping[str, str] | None = None) 
             "INSERT OR REPLACE INTO game_redirect (old_title, platform, new_title) VALUES (?, ?, ?)",
             redirects,
         )
-        # Preserve any fetched cover_url from a disappearing game row onto the
-        # surviving merged game row(s) before the empty rows are deleted below.
+        # Preserve any fetched cover_url, release_date, and publisher from a
+        # disappearing game row onto the surviving merged game row(s) before
+        # the empty rows are deleted below.
         old_covers: dict[tuple[str, str], str] = {}
+        old_release_dates: dict[tuple[str, str], str] = {}
+        old_publishers: dict[tuple[str, str], str] = {}
         for row in conn.execute(
-            "SELECT canonical_title, platform, cover_url FROM game "
-            "WHERE cover_url IS NOT NULL AND TRIM(cover_url) != '' ORDER BY id"
+            "SELECT canonical_title, platform, cover_url, release_date, publisher FROM game ORDER BY id"
         ):
-            old_covers.setdefault((row["canonical_title"], row["platform"]), row["cover_url"])
+            kp = (row["canonical_title"], row["platform"])
+            if row["cover_url"] and row["cover_url"].strip():
+                old_covers.setdefault(kp, row["cover_url"])
+            if row["release_date"] and row["release_date"].strip():
+                old_release_dates.setdefault(kp, row["release_date"])
+            if row["publisher"] and row["publisher"].strip():
+                old_publishers.setdefault(kp, row["publisher"])
         # A key in use again is its own game: a forwarding address left from an
         # earlier pass would send its watch to some other game's price.
         conn.executemany("DELETE FROM game_redirect WHERE old_title = ? AND platform = ?", live)
@@ -572,6 +624,30 @@ def rematch(conn: sqlite3.Connection, aliases: Mapping[str, str] | None = None) 
                 "WHERE canonical_title = ? AND platform = ? "
                 "  AND (cover_url IS NULL OR TRIM(cover_url) = '')",
                 cover_backfills,
+            )
+        release_date_backfills = [
+            (old_release_dates[(old, platform)], new, platform)
+            for old, platform, new in redirects
+            if (old, platform) in old_release_dates
+        ]
+        if release_date_backfills:
+            conn.executemany(
+                "UPDATE game SET release_date = ? "
+                "WHERE canonical_title = ? AND platform = ? "
+                "  AND (release_date IS NULL OR TRIM(release_date) = '')",
+                release_date_backfills,
+            )
+        publisher_backfills = [
+            (old_publishers[(old, platform)], new, platform)
+            for old, platform, new in redirects
+            if (old, platform) in old_publishers
+        ]
+        if publisher_backfills:
+            conn.executemany(
+                "UPDATE game SET publisher = ? "
+                "WHERE canonical_title = ? AND platform = ? "
+                "  AND (publisher IS NULL OR TRIM(publisher) = '')",
+                publisher_backfills,
             )
         ids = {
             (r["canonical_title"], r["platform"], r["region"]): r["id"]
