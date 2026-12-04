@@ -507,6 +507,15 @@ class TestImprovedMatching:
             "Nintendo Pokemon: Let's Go, Pikachu! (Nintendo Switch)"
         )
         assert "deluxe" in match_key("Zelda Breath of the Wild Nintendo Switch - Deluxe Adventure Pack")
+        # Plain "Physical Edition" / "Standard Edition" and genre prefixes before comma still strip cleanly.
+        assert match_key(
+            "Final Fantasy VII VIII Remastered Twin Pack Nintendo Switch Game, "
+            "RPG Cartridge, Classic Adventure, Physical Edition, Best Price"
+        ) == match_key("Final Fantasy 7 & 8 Remastered Twin Pack - Switch")
+        assert match_key(
+            "Tales of Graces f Remastered Nintendo Switch Game Action RPG, "
+            "JRPG Adventure, High-Speed Battles, Ephinea Story"
+        ) == match_key("Tales of Graces f Remastered - Switch")
 
     def test_guarded_comma_marketing_tail_after_switch_marker(self) -> None:
         assert match_key(
@@ -529,8 +538,11 @@ class TestImprovedMatching:
         assert match_key("Splatoon 3 for Nintendo Switch, Lite & OLED") == match_key(
             "Splatoon 3 (Nintendo Switch)"
         )
-        assert "roguelike" in match_key(
-            "Hades Switch Game Card, Roguelike Action RPG, Standard Edition, Best Price"
+        assert (
+            match_key("Hades Switch Game Card, Roguelike Action RPG, Standard Edition, Best Price") == "hades"
+        )
+        assert "deluxe" in match_key(
+            "Hades Switch Game Card, Roguelike Action RPG, Deluxe Edition, Best Price"
         )
         assert "bundle" in match_key(
             "Marvel vs Capcom Fighting Collection Nintendo Switch Games, "

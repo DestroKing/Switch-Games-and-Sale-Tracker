@@ -188,12 +188,22 @@ _CONSOLE_TAIL = re.compile(
     re.IGNORECASE,
 )
 #: Comma-separated SEO tails appended right after an explicit Switch marker
-#: (hgworld: "Animal Crossing New Horizons Switch 2 Edition Game Card, Nintendo Life Simulation, ...").
+#: (hgworld: "Animal Crossing New Horizons Switch 2 Edition Game Card, Nintendo Life Simulation, ..."
+#: and "Tales of Graces f Remastered Nintendo Switch Game Action RPG, JRPG Adventure, ...").
 _CONSOLE_COMMA_TAIL = re.compile(
-    r"^(?P<head>.+?\b(?:nintendo\s+)?switch(?:\s*2)?(?:\s+edition)?(?:\s+game(?:s|\s*card|\s*cartridge)?)?)"
+    r"^(?P<head>.+?\b(?:nintendo\s+)?switch(?:\s*[12])?(?:\s+edition)?(?:\s+game(?:s|\s*card|\s*cartridge)?)?)"
+    r"(?:\s+(?:action|adventure|jrpg|rpg|racing|platformer|simulation|puzzle|fighting|shooter|strategy|horror)){0,3}"
     r"\s*,\s*(?P<tail>.+)$",
     re.IGNORECASE,
 )
+_PLAIN_EDITION = re.compile(r"\b(?:standard|physical)\s+edition\b", re.IGNORECASE)
+
+
+def _has_named_edition(text: str) -> bool:
+    """True if text names a non-standard edition (ignoring 'Standard/Physical Edition')."""
+    return bool(_EDITION.search(_PLAIN_EDITION.sub("", text)))
+
+
 _MARKETING_CUES = re.compile(
     r"\b(best\s+price|fast\s+delivery|adventure|action[-\s]packed|multiplayer|shooter|platformer|"
     r"gameplay|experience|visuals|graphics|dive\s+into|high[-\s]octane|fast[-\s]paced|"
@@ -349,7 +359,7 @@ def match_key(title: str) -> str:
                 m
                 and len(tail_words) >= 3
                 and _MARKETING_CUES.search(tail_text)
-                and not _EDITION.search(tail_text)
+                and not _has_named_edition(tail_text)
                 and not _BRACKETED_SPECIAL_EDITION.search(tail_text)
                 and not _PARTIAL_OR_BOX_CODE.search(tail_text)
                 and not any(w in _EDITION_VARIANT_WORDS for w in tail_words)
