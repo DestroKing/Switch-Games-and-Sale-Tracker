@@ -450,13 +450,35 @@ NOISE = _patterns(
     r"\b(game[\s-]*)?key[\s-]*car[dt]\b",
     r"\bgame[\s-]*card\b",
     r"\b(video\s*)?game(s)?\b",
-    r"\b(cartridge|cart|physical|standard|edition)\b",
+    r"\b(cartridge|cart|physical|standard|edition|editon|edtion|edn)\b",
     r"\b(pre[- ]?owned|used|new|sealed|import|brand\s*new|open\s*box)\b",
     r"\bready\s+stock\b",
     r"\bfor\s+nintendo\b",
+    # Inline ship-date tails appended outside brackets (pnpgamesonline, videogamesplus).
+    # Accept plain whitespace too because matcher._words() folds Unicode dashes to spaces first.
+    r"\bpre[-\s]?order(?:\s*[-\u2013\u2014:]\s*|\s+)estimated\s+ship\s+date\b.*$",
+    r"\bback[-\s]?order(?:\s*[-\u2013\u2014:]\s*|\s+)shipping\s+week\b.*$",
 )
 
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]")
+
+#: Boutique physical-publisher / retailer-exclusive tags in brackets. Stripped
+#: BEFORE NOISE so multi-word names like "[Premium Edition Games Series 2]" or
+#: "(Limited Run Games)" don't leave fragments behind after NOISE removes
+#: "edition" and "games".
+_BOUTIQUE_BRACKET = re.compile(
+    r"[(\[]\s*(?:"
+    r"limited\s+run(?:\s+games?)?(?:\s*#?\d+)?"
+    r"|lrg(?:\s*#?\d+)?"
+    r"|red\s+art(?:\s+games?)?"
+    r"|strictly\s+limited(?:\s+games?)?(?:\s*#?\d+)?"
+    r"|slg(?:\s*#?\d+)?"
+    r"|play\s+exclusives?"
+    r"|vgny(?:\s+soft)?"
+    r"|vgp\s+exclusive"
+    r"|premium\s+edition\s+games?(?:\s+series\s*\d+)?"
+    r")\s*[)\]]"
+)
 
 #: What a shop puts in brackets that is never the game's name: region, language
 #: and store notes. Amazon, live: "Edition(tbd)", "(Replen)", "(CIB)", "(NA)",
@@ -465,22 +487,34 @@ _NON_ALNUM = re.compile(r"[^a-z0-9 ]")
 #: Play-Asia, live: "(Korea)", "(MDE)", "[Best Price]"; Amazon "(Dates Tbd)".
 _BRACKET_NOTES = frozenset(
     {
-        "asia", "asian", "japan", "japanese", "jp", "jpn", "us", "usa", "na", "eu", "europe",
-        "european", "uk", "korea", "korean", "mde", "english", "eng", "en", "chinese", "chs", "cht",
-        "zh", "french", "multi", "language", "languages", "version", "ver", "import", "imported",
-        "region", "free", "pal", "ntsc", "no", "tbd", "dates", "replen", "normal", "cib", "nla",
-        "pegi", "at", "uae", "pre", "order", "preorder", "best", "price", "exclusive", "video",
-        "australia", "subs", "subtitle", "subtitles",
+        "asia", "asian", "japan", "japanese", "jp", "jpn", "jpim", "asim", "euim", "usim", "ukim",
+        "us", "usa", "na", "eu", "europe", "european", "uk", "korea", "korean", "mde", "mse",
+        "english", "eng", "en", "chinese", "chs", "cht", "zh", "french", "multi", "multilingual",
+        "language", "languages", "version", "ver", "import", "imported", "region", "free", "pal",
+        "ntsc", "no", "tbd", "dates", "replen", "normal", "cib", "nla", "pegi", "esrb", "cero",
+        "at", "uae", "pre", "order", "preorder", "best", "price", "exclusive", "video", "australia",
+        "subs", "subtitle", "subtitles", "shipping", "release",
     }
 )  # fmt: skip
 _BRACKET = re.compile(r"[(\[]([^)\]]*)[)\]]")
 #: Brackets that say nothing about WHICH product: what the box includes
-#: ("(Includes Bayonetta Digital Code)", German "(inkl. SonarPen)", Amazon) and
-#: which cover art it has (Play-Asia, live: "(Cover - English)", "(French Cover)",
-#: "(Aria of Sorrow Cover)" -- one game, printed with different box art).
+#: ("(Includes Bayonetta Digital Code)", German "(inkl. SonarPen)", Amazon),
+#: which cover art it has (Play-Asia, live: "(Cover - English)", "(French Cover)"),
+#: parenthesised release years (Flipkart: "(2019)"), compatibility/shipping notes,
+#: and "(Game Only)"/"(Cart Only)" (which arrive here as "( only)" after NOISE).
 #: But NOT "(Includes only Borderlands 1 Full Game)" (gameloot, live): a partial
 #: copy is less than the product, so it keeps its words and stays its own game.
-_WHOLE_NOTE = re.compile(r"^\s*(incl(udes?|uding)?|inkl)\b(?!\s+only\b)|\bcover\b")
+_WHOLE_NOTE = re.compile(
+    r"^\s*(incl(udes?|uding)?|inkl)\b(?!\s+only\b)"
+    r"|\bcover\b"
+    r"|^\s*only\s*$"
+    r"|^\s*20[12]\d\s*$"
+)
+_BRACKET_NOTE_PHRASES = (
+    re.compile(r"\bplays?\s+in\s+english\b"),
+    re.compile(r"\b(?:for[\s,/]+)?(?:(?:switch(?:\s*2)?|lite|oled|vr)[\s,/]+)*compatible\b"),
+    re.compile(r"\bshipping\s+within\s+\d+\s+days?\b"),
+)
 
 
 def _bracket_words(match: re.Match[str]) -> str:
@@ -490,12 +524,15 @@ def _bracket_words(match: re.Match[str]) -> str:
     inside = match.group(1)
     if _WHOLE_NOTE.search(inside):
         return " "
+    for phrase in _BRACKET_NOTE_PHRASES:
+        inside = phrase.sub(" ", inside)
     return " " + " ".join(w for w in re.split(r"[^a-z0-9]+", inside) if w and w not in _BRACKET_NOTES) + " "
 
 
 def normalise_title(title: str) -> str:
     """Crude normalisation; the matcher's first pass."""
     text = title.lower()
+    text = _BOUTIQUE_BRACKET.sub(" ", text)
     # Console, format and condition words go FIRST, while "pre-owned" is still
     # one phrase: split inside "(Pre-owned)" it left a stray "owned" that made
     # every used copy at gameloot its own game (a home run, live).
