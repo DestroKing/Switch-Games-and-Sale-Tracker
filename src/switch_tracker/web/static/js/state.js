@@ -18,8 +18,8 @@ export const BLANK = {
   inStock: false,
   game: "",
   gameTitle: "",
-  sort: "price",
-  dir: "asc",
+  sort: ADMIN ? "price" : "offers",
+  dir: ADMIN ? "asc" : "desc",
   offset: 0,
 };
 
@@ -92,7 +92,9 @@ export function filterParams() {
  *  a scroll position. */
 export function pageParams() {
   const p = filterParams();
-  if (state.sort !== BLANK.sort || state.dir !== BLANK.dir) {
+  const defaultSort = state.view === "games" ? BLANK.sort : "price";
+  const defaultDir = state.view === "games" ? BLANK.dir : "asc";
+  if (state.sort !== defaultSort || state.dir !== defaultDir) {
     p.set("sort", state.sort);
     p.set("dir", state.dir);
   }
@@ -131,6 +133,10 @@ export function readUrl() {
     state.sort = p.get("sort");
   }
   if (p.get("dir") === "asc" || p.get("dir") === "desc") state.dir = p.get("dir");
+  if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
+    state.sort = "price";
+    state.dir = "asc";
+  }
 }
 
 export function queryString() {

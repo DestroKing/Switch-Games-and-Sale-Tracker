@@ -136,7 +136,7 @@ Target host: Oracle Always Free `VM.Standard.A1.Flex` (2 OCPU / 12 GB, Canonical
    - Install each file with `install -o tracker -g tracker -m 600 <src> /var/lib/switch-tracker/`.
    - If `stores.local.json` was missing, create `{}` (`tracker:tracker`, `0600`).
    - In `/var/lib/switch-tracker/settings.json`, set `"headful": false`.
-   - In `/var/lib/switch-tracker/stores.local.json`, disable Play-Asia (Windows-only for now): `"playasia": {"enabled": false}`, and validate with `python3 -m json.tool /var/lib/switch-tracker/stores.local.json`.
+   - Validate `/var/lib/switch-tracker/stores.local.json` with `python3 -m json.tool /var/lib/switch-tracker/stores.local.json` (Play-Asia works on the VM when not bombarded repeatedly, so it does not need to be disabled).
    - Remove `/tmp/tracker-export`.
    - Verify `sudo -u tracker sqlite3 /var/lib/switch-tracker/tracker.db "PRAGMA integrity_check"` returns `ok` and all table counts match `counts.txt`.
 3. **Start web app and Caddy:**

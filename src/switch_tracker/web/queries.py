@@ -470,11 +470,12 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         JOIN game xg ON xg.id = x.game_id
         WHERE xg.canonical_title = page.game AND x.platform = page.platform {" ".join(narrow)}
     """
-    history_params = narrow_params * 2
+    history_params = narrow_params * 3
     rows = _rows(
         conn.execute(
             f"SELECT page.*, {_IMAGE_URL} AS image_url, "
             f"(SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
+            f"(SELECT MAX(pp.inr_price) {history}) AS highest_ever, "
             f"(SELECT COUNT(DISTINCT pp.run_id) {history}) AS runs_seen "
             f"FROM ("
             f"    SELECT sub.* FROM ({grouped}) AS sub "
@@ -490,14 +491,17 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         best_store_id = row.pop("best_store_id")
         row["ships_from_abroad"] = best_store_id in abroad_ids
         row["best_in_stock"] = bool(row["best_in_stock"])
-        # "At its lowest" only means something with history: on a game seen in
-        # one collection, every price is trivially the lowest ever.
+        # "At its lowest" only means something with history and a real drop:
+        # on a game seen in one collection, or one whose price never moved,
+        # every price is trivially the lowest ever.
         row["at_lowest"] = bool(
             row["runs_seen"] >= 2
             and row["best_in_stock"]
             and row["best_price"] is not None
             and row["lowest_ever"] is not None
+            and row["highest_ever"] is not None
             and row["best_price"] <= row["lowest_ever"]
+            and row["highest_ever"] > row["lowest_ever"]
         )
     return {"total": total, "rows": rows, "offset": query.safe_offset(), "limit": query.safe_limit()}
 

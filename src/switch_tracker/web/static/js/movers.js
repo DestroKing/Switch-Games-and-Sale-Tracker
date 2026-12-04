@@ -1,4 +1,5 @@
 import { $, esc, safeHref, inr, importBadge } from "./dom.js";
+import { ADMIN } from "./state.js";
 
 /** How many movers to show before the fold; Show all reveals the full result set. */
 const MOVERS_PREVIEW = 6;
@@ -51,7 +52,11 @@ export function paintMovers() {
           <a class="name" href="${safeHref(m.url)}" target="_blank" rel="noopener">${esc(m.raw_title)}</a><span class="meta">${
             m.region !== "IN" ? `<span class="tag">${esc(m.region)}</span>` : ""}${
             m.fx_suspect ? `<span class="tag fx">FX suspect</span>` : ""}${
-            m.stale ? `<span class="tag">${esc(m.store_status || "stale")} run</span>` : ""}${
+            m.stale
+              ? (ADMIN
+                  ? `<span class="tag">${esc(m.store_status || "stale")} run</span>`
+                  : `<span class="tag" title="Price from an earlier check">stale</span>`)
+              : ""}${
             !m.in_stock ? `<span class="tag oos">out of stock</span>` : ""}</span></div></td>
         <td class="mover-store">${esc(m.store)}${importBadge(m.ships_from_abroad)}</td>
         <td class="num dim mover-was" data-label="Was">${inr(m.prev_price)}</td>

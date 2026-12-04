@@ -19,17 +19,20 @@ function statTile(label, value, targetId, ariaLabel, unit = "") {
 }
 
 async function boot() {
-  $("stats").innerHTML = skeleton("skel-tile", 4);
-  $("strip").innerHTML = skeleton("skel-tile", 6);
+  $("stats").innerHTML = skeleton("skel-tile", ADMIN ? 4 : 3);
+  if (ADMIN && $("strip")) $("strip").innerHTML = skeleton("skel-tile", 6);
 
   let sum, hp, mv;
   try {
     [sum, hp, mv] = await Promise.all([api("/api/summary"), api("/api/health"), api("/api/movers")]);
   } catch (err) {
     $("stats").innerHTML = "";
-    $("strip").innerHTML =
-      `<div class="notice error" role="alert"><div><b>Could not read the database.</b> ` +
-      `${esc(err.message)}</div></div>`;
+    const errTarget = (ADMIN && $("strip")) || $("list");
+    if (errTarget) {
+      errTarget.innerHTML =
+        `<div class="notice error" role="alert"><div><b>Could not read the database.</b> ` +
+        `${esc(err.message)}</div></div>`;
+    }
     return;
   }
 
@@ -37,23 +40,33 @@ async function boot() {
 
   const drops = mv.filter((m) => m.pct < 0 && !m.fx_suspect).length;
   const dropLabel = num(drops);
-  $("stats").innerHTML =
-    statTile("Listings", num(sum.listings), "listingsHead", `Jump to Games and Listings (${num(sum.listings)} listings)`) +
-    statTile("Stores with data", num(sum.stores), "collectorHead", `Jump to Collector (${num(sum.stores)} stores with data)`) +
-    statTile("Price points", num(sum.points), "listingsHead", `Jump to Games and Listings (${num(sum.points)} price points)`) +
-    statTile("Price drops", dropLabel, "moversHead", `Jump to Moved since last run (${dropLabel} price drops since last run)`, "since last run");
+  if (ADMIN) {
+    $("stats").innerHTML =
+      statTile("Listings", num(sum.listings), "listingsHead", `Jump to Games and Listings (${num(sum.listings)} listings)`) +
+      statTile("Stores with data", num(sum.stores), "collectorHead", `Jump to Collector (${num(sum.stores)} stores with data)`) +
+      statTile("Price points", num(sum.points), "listingsHead", `Jump to Games and Listings (${num(sum.points)} price points)`) +
+      statTile("Price drops", dropLabel, "moversHead", `Jump to Moved since last run (${dropLabel} price drops since last run)`, "since last run");
+  } else {
+    $("stats").innerHTML =
+      statTile("Listings", num(sum.listings), "listingsHead", `Jump to Games (${num(sum.listings)} listings)`) +
+      statTile("Stores tracked", num(sum.stores), "listingsHead", `Jump to Games (${num(sum.stores)} stores tracked)`) +
+      statTile("Price drops", dropLabel, "moversHead", `Jump to Moved since last run (${dropLabel} price drops since last run)`, "since last run");
+  }
 
   if (!hp.run) {
     $("stamp").textContent = "never collected";
     setRunState("idle", "No data yet");
   } else {
-    $("stamp").textContent = "last run " +
+    const stampPrefix = ADMIN ? "last run " : "Updated ";
+    $("stamp").textContent = stampPrefix +
       new Date(hp.run.started_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
     if (!isStreaming()) setRunState("idle", "Idle");
   }
 
-  setCollectorStores(hp.stores || []);
-  paintCollector();
+  if (ADMIN) {
+    setCollectorStores(hp.stores || []);
+    paintCollector();
+  }
 
   const fxCount = mv.filter((m) => m.fx_suspect).length;
   $("fxnote").innerHTML = fxCount

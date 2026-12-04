@@ -42,10 +42,14 @@ function log(text, cls = "") {
  *  identical whether the app was idle or eight minutes into a scrape. */
 export function setRunState(state, label) {
   const badge = $("runStatus");
+  if (!badge) return;
   badge.className = `status ${state}`;
   badge.textContent = label;
-  $("progressState").className = `status ${state}`;
-  $("progressState").textContent = label;
+  const progressState = $("progressState");
+  if (progressState) {
+    progressState.className = `status ${state}`;
+    progressState.textContent = label;
+  }
 }
 
 function paintProgress() {
@@ -184,11 +188,14 @@ export function initActions({ onRunComplete }) {
   const consoleBox = $("console");
   const progressPanel = $("progress");
 
-  $("consoleToggle").addEventListener("click", (e) => {
-    const hidden = consoleBox.classList.toggle("is-hidden");
-    e.currentTarget.textContent = hidden ? "Show log" : "Hide log";
-    e.currentTarget.setAttribute("aria-expanded", String(!hidden));
-  });
+  const consoleToggle = $("consoleToggle");
+  if (consoleToggle && consoleBox) {
+    consoleToggle.addEventListener("click", (e) => {
+      const hidden = consoleBox.classList.toggle("is-hidden");
+      e.currentTarget.textContent = hidden ? "Show log" : "Hide log";
+      e.currentTarget.setAttribute("aria-expanded", String(!hidden));
+    });
+  }
 
   document.querySelectorAll("[data-action]").forEach((button) => {
     button.addEventListener("click", async () => {
