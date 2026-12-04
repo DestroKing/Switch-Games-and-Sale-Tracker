@@ -11,7 +11,6 @@ from fastapi.templating import Jinja2Templates
 
 from switch_tracker import paths, resources
 from switch_tracker.config import overrides
-from switch_tracker.core.models import AdapterKind
 from switch_tracker.web.deps import get_conn, get_launcher
 from switch_tracker.web.runs import RunLauncher
 
@@ -30,14 +29,10 @@ def index(request: Request, conn: Conn, launcher: Launcher) -> HTMLResponse:
         "index.html",
         {
             "active_run": launcher.active(),
-            # Only stores that a human can actually fix by clicking: it needs
-            # a browser profile and pages to open.
-            "fixable": [s for s in stores if s.kind is AdapterKind.BROWSER and s.search_urls],
             # Every store, DISABLED ONES INCLUDED: naming a store overrides its
             # enabled flag, and a store probe has just disabled is exactly the
             # one worth running in isolation.
             "collectable": list(stores),
-            "probed": overrides.has_been_probed(),
             "asset_version": resources.asset_version(),
             "onedrive_warning": paths.onedrive_hazard(),
             "data_dir": paths.data_dir(),

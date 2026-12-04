@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS game (
   canonical_title TEXT NOT NULL,
   platform        TEXT NOT NULL,
   region          TEXT NOT NULL,
+  cover_url       TEXT,
   UNIQUE (canonical_title, platform, region)
 );
 
@@ -209,6 +210,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(listing)")}
     if columns and "condition" not in columns:
         conn.execute("ALTER TABLE listing ADD COLUMN condition TEXT NOT NULL DEFAULT 'NEW'")
+
+    game_columns = {row[1] for row in conn.execute("PRAGMA table_info(game)")}
+    if game_columns and "cover_url" not in game_columns:
+        conn.execute("ALTER TABLE game ADD COLUMN cover_url TEXT")
 
 
 #: How many backups to keep. A week of daily collections; each is one

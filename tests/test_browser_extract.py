@@ -125,6 +125,22 @@ class TestJsonLd:
         await page.goto(url)
         assert await from_json_ld(page) == []
 
+    async def test_extracts_image_url_from_json_ld(self, page: Page, html_page) -> None:
+        url = html_page(
+            "/ld7",
+            """<html><body><script type="application/ld+json">
+            {"@type":"ItemList","itemListElement":[
+              {"item":{"@type":"Product","name":"Hades","url":"https://s.in/p/1",
+                       "image":"/img/hades.jpg","offers":{"price":"2999"}}},
+              {"item":{"@type":"Product","name":"Celeste","url":"https://s.in/p/2",
+                       "image":["https://cdn.example/celeste.webp"],"offers":{"price":"2499"}}}]}
+            </script></body></html>""",
+        )
+        await page.goto(url)
+        rows = await from_json_ld(page)
+        assert rows[0].image_url == url.rsplit("/", 1)[0] + "/img/hades.jpg"
+        assert rows[1].image_url == "https://cdn.example/celeste.webp"
+
 
 class TestSelectors:
     async def test_reads_cards(self, page: Page, html_page) -> None:
@@ -251,6 +267,39 @@ class TestSelectors:
         )
         await page.goto(url)
         assert await from_selectors(page, CARD_PROFILE) == []
+
+    async def test_extracts_valid_card_image_and_skips_placeholders(self, page: Page, html_page) -> None:
+        url = html_page(
+            "/s-img",
+            """<html><body>
+            <div class="card">
+              <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+                   data-src="/covers/zelda.jpg">
+              <h3 class="name">Zelda TotK</h3>
+              <span class="cost">₹4,299</span><a class="more" href="/p/1">buy</a>
+            </div>
+            <div class="card">
+              <img src="/icons/badge.svg" width="16" height="16">
+              <img src="/pixels/transparent-pixel.gif" width="1" height="1">
+              <img srcset="https://cdn.example/mario-300.webp 300w, https://cdn.example/mario-600.webp 600w">
+              <h3 class="name">Mario Wonder</h3>
+              <span class="cost">₹4,499</span><a class="more" href="/p/2">buy</a>
+            </div>
+            <div class="card">
+              <img src="data:image/svg+xml,<svg/>">
+              <h3 class="name">No Cover</h3>
+              <span class="cost">₹1,999</span><a class="more" href="/p/3">buy</a>
+            </div>
+            </body></html>""",
+        )
+        await page.goto(url)
+        rows = await from_selectors(page, CARD_PROFILE)
+        origin = url.rsplit("/", 1)[0]
+        assert [r.image_url for r in rows] == [
+            f"{origin}/covers/zelda.jpg",
+            "https://cdn.example/mario-300.webp",
+            None,
+        ]
 
 
 class TestLayerPrecedence:

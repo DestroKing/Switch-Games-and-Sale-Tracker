@@ -104,6 +104,18 @@ class TestCollecting:
         assert [listing.title for listing in result.listings] == ["Mario Kart World"]
         assert result.listings[0].native_price == 4499.0
 
+    async def test_captures_card_image_url_on_listing(self, adapter, server) -> None:
+        base, recorder = server
+        img_card = card("Mario Kart World", "₹4,499", "/p/1", '<img data-lazy-src="/img/mkw.jpg">')
+        recorder.plan_pages(
+            "/shop",
+            (200, f"<html><body>{img_card}</body></html>", {}),
+            (200, "<html><body></body></html>", {}),
+        )
+        result = await adapter.fetch(shop_store(base), NullSink())
+        assert isinstance(result, Ok)
+        assert result.listings[0].image_url == f"{base}/img/mkw.jpg"
+
     async def test_derives_a_stable_sku_and_an_absolute_url(self, adapter, server) -> None:
         base, recorder = server
         recorder.plan_pages(

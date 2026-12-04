@@ -12,6 +12,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -128,16 +129,19 @@ class RunLauncher:
         lock: PidLock,
         *,
         spawn: Callable[[list[str]], int] = _default_spawn,
+        db_lock: threading.RLock | None = None,
     ) -> None:
         self._conn = conn
         self._lock = lock
         self._spawn = spawn
+        self._db_lock = db_lock if db_lock is not None else threading.RLock()
 
     def active(self) -> int | None:
-        row = self._conn.execute(
-            "SELECT id FROM run WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-        return int(row["id"]) if row else None
+        with self._db_lock:
+            row = self._conn.execute(
+                "SELECT id FROM run WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            return int(row["id"]) if row else None
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -156,28 +160,31 @@ class RunLauncher:
         if pid is not None and _process_alive(pid):
             return
 
-        self._lock.release()
-        orphan = self.active()
-        if orphan is not None:
-            self.finish(orphan, detail="interrupted -- the worker process is no longer running")
+        with self._db_lock:
+            self._lock.release()
+            orphan = self.active()
+            if orphan is not None:
+                self.finish(orphan, detail="interrupted -- the worker process is no longer running")
 
     def finish(self, run_id: int, detail: str | None = None) -> None:
-        self._conn.execute("UPDATE run SET finished_at = ? WHERE id = ?", (now_iso(), run_id))
-        EventWriter(self._conn, run_id).run_finished(detail)
-        self._lock.release()
+        with self._db_lock:
+            self._conn.execute("UPDATE run SET finished_at = ? WHERE id = ?", (now_iso(), run_id))
+            EventWriter(self._conn, run_id).run_finished(detail)
+            self._lock.release()
 
     def start(self, kind: str, *extra: str) -> RunHandle:
         self.reap_stale()
-        if self.active() is not None:
-            raise RunAlreadyActive(kind)
+        with self._db_lock:
+            if self.active() is not None:
+                raise RunAlreadyActive(kind)
 
-        try:
-            cursor = self._conn.execute("INSERT INTO run (started_at) VALUES (?)", (now_iso(),))
-        except sqlite3.IntegrityError as exc:
-            # The partial unique index caught a race the check above missed.
-            raise RunAlreadyActive(kind) from exc
+            try:
+                cursor = self._conn.execute("INSERT INTO run (started_at) VALUES (?)", (now_iso(),))
+            except sqlite3.IntegrityError as exc:
+                # The partial unique index caught a race the check above missed.
+                raise RunAlreadyActive(kind) from exc
 
-        run_id = int(cursor.lastrowid or 0)
+            run_id = int(cursor.lastrowid or 0)
 
         try:
             pid = self._spawn(worker_command(kind, run_id, *extra))

@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from switch_tracker.core import matcher
-from switch_tracker.web import queries, watchlist
+from switch_tracker.web import deps, queries, watchlist
 from switch_tracker.web.errors import problem
 from switch_tracker.web.routers.data import Conn
 
@@ -34,7 +34,10 @@ class WatchItem(BaseModel):
 def _status(conn: sqlite3.Connection) -> list[dict[str, object]]:
     # Read per request, not cached: matches.local.json is hand-edited, and a
     # stale copy would orphan exactly the watch the user just fixed an alias for.
-    return queries.watch_status(conn, watchlist.read(), matcher.load_aliases())
+    items = watchlist.read()
+    aliases = matcher.load_aliases()
+    with deps.db_lock:
+        return queries.watch_status(conn, items, aliases)
 
 
 @router.get("")

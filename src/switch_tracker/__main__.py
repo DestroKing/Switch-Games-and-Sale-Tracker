@@ -53,7 +53,7 @@ if sys.stdout is None or sys.stderr is None:
     sys.stdout = sys.stdout or _log
     sys.stderr = sys.stderr or _log
 
-WORKERS = ("collect", "probe", "fx", "inspect")
+WORKERS = ("collect", "probe", "fx", "covers", "inspect")
 
 
 def _owns_its_console() -> bool:
@@ -119,6 +119,10 @@ def _run_worker(command: str, run_id: int, store_id: str | None, only: str = "")
         from switch_tracker.services import fx_refresh
 
         return asyncio.run(fx_refresh.run(run_id))
+    if command == "covers":
+        from switch_tracker.services import cover_fetch
+
+        return asyncio.run(cover_fetch.run(run_id))
 
     from switch_tracker.services import inspect
 

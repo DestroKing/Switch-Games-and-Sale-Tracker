@@ -8,12 +8,17 @@ cheapest OF THOSE 200 -- a wrong answer that looks exactly like a right one.
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from switch_tracker.core import db, matcher
 from switch_tracker.web import queries
+
+
+def _days_ago(days: int = 0) -> str:
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 @pytest.fixture
@@ -34,10 +39,11 @@ def add_listing(
     platform: str = "SWITCH",
     region: str = "IN",
     condition: str = "NEW",
+    image_url: str | None = None,
 ) -> None:
     conn.execute(
         "INSERT INTO listing (id, store_id, sku, url, raw_title, platform, region, condition, "
-        "first_seen, last_seen) VALUES (?,?,?,?,?,?,?,?,'t','t')",
+        "image_url, first_seen, last_seen) VALUES (?,?,?,?,?,?,?,?,?,'t','t')",
         (
             listing_id,
             store,
@@ -47,6 +53,7 @@ def add_listing(
             platform,
             region,
             condition,
+            image_url,
         ),
     )
 
@@ -75,14 +82,15 @@ def add_price(
 @pytest.fixture
 def shelf(conn: sqlite3.Connection) -> sqlite3.Connection:
     """One game at three offers -- the cheapest OUT of stock -- plus a second game."""
+    recent = _days_ago(1)
     add_listing(conn, 1, "nistore", "Metroid Prime 4 Beyond")
     add_listing(conn, 2, "amazon", "Metroid Prime 4: Beyond - Nintendo Switch")
     add_listing(conn, 3, "amazon", "Metroid Prime 4 Beyond (Asia)", region="ASIA_EN")
     add_listing(conn, 4, "nistore", "Kirby Air Riders", platform="SWITCH2")
-    add_price(conn, 1, 1, 4999, at="2026-01-01T00:00:00Z")
-    add_price(conn, 2, 1, 4499, at="2026-01-01T00:00:00Z")
-    add_price(conn, 3, 1, 3999, at="2026-01-01T00:00:00Z", in_stock=0)
-    add_price(conn, 4, 1, 5999, at="2026-01-01T00:00:00Z")
+    add_price(conn, 1, 1, 4999, at=recent)
+    add_price(conn, 2, 1, 4499, at=recent)
+    add_price(conn, 3, 1, 3999, at=recent, in_stock=0)
+    add_price(conn, 4, 1, 5999, at=recent)
     matcher.rematch(conn)
     return conn
 
@@ -91,7 +99,7 @@ class TestNoLongerListed:
     """A product the shop removed keeps its last price point forever; it must stop being buyable."""
 
     def later_amazon_run(self, conn, status: str) -> None:
-        conn.execute("INSERT OR IGNORE INTO run (id, started_at) VALUES (2, '2026-01-02T00:00:00Z')")
+        conn.execute("INSERT OR IGNORE INTO run (id, started_at) VALUES (2, ?)", (_days_ago(0),))
         conn.execute("INSERT INTO run_store VALUES (2, 'amazon', ?, 0, 0, NULL)", (status,))
 
     def metroid(self, conn) -> dict:
@@ -149,14 +157,14 @@ class TestGames:
         add_listing(
             shelf, 7, "amazon", "Kirby Air Riders - Pre-Owned", platform="SWITCH2", condition="PRE_OWNED"
         )
-        add_price(shelf, 7, 1, 2999, at="2026-01-01T00:00:00Z")
+        add_price(shelf, 7, 1, 2999, at=_days_ago(1))
         matcher.rematch(shelf)
         kirby = queries.games(shelf, queries.ListingQuery(q="kirby"))["rows"][0]
         assert (kirby["best_price"], kirby["title"]) == (2999, "Kirby Air Riders")
 
     def test_a_game_sold_only_used_is_still_named(self, shelf) -> None:
         add_listing(shelf, 8, "amazon", "Pikmin 1+2 (Pre-Owned)", condition="PRE_OWNED")
-        add_price(shelf, 8, 1, 2499, at="2026-01-01T00:00:00Z")
+        add_price(shelf, 8, 1, 2499, at=_days_ago(1))
         matcher.rematch(shelf)
         assert (
             queries.games(shelf, queries.ListingQuery(q="pikmin"))["rows"][0]["title"]
@@ -166,7 +174,7 @@ class TestGames:
     def test_sorts_titles_as_displayed_not_by_match_key(self, shelf) -> None:
         """By key, "The Legend of Zelda" files under L. Readers look under T."""
         add_listing(shelf, 5, "nistore", "The Legend of Zelda: Echoes of Wisdom")
-        add_price(shelf, 5, 1, 3999, at="2026-01-01T00:00:00Z")
+        add_price(shelf, 5, 1, 3999, at=_days_ago(1))
         matcher.rematch(shelf)
         titles = [r["title"] for r in queries.games(shelf, queries.ListingQuery(sort="title"))["rows"]]
         assert titles == sorted(titles, key=str.lower)
@@ -182,8 +190,8 @@ class TestGames:
 
 class TestLowestEver:
     def test_reports_the_lowest_price_ever_recorded_across_stores_and_runs(self, shelf) -> None:
-        add_price(shelf, 1, 2, 3499, at="2026-02-01T00:00:00Z")  # NI dipped to 3,499 once...
-        add_price(shelf, 1, 3, 4999, at="2026-03-01T00:00:00Z")  # ...then went back up
+        add_price(shelf, 1, 2, 3499, at=_days_ago(1))  # NI dipped to 3,499 once...
+        add_price(shelf, 1, 3, 4999, at=_days_ago(0))  # ...then went back up
         metroid = queries.games(shelf, queries.ListingQuery(q="metroid"))["rows"][0]
         assert (metroid["best_price"], metroid["lowest_ever"]) == (4499, 3499)
         assert metroid["at_lowest"] is False
@@ -192,13 +200,13 @@ class TestLowestEver:
         """Seen once, every price is trivially the lowest ever -- not worth a badge."""
         kirby = queries.games(shelf, queries.ListingQuery(q="kirby"))["rows"][0]
         assert (kirby["lowest_ever"], kirby["at_lowest"]) == (5999, False)
-        add_price(shelf, 4, 2, 5499, at="2026-02-01T00:00:00Z")  # second run, a new low
+        add_price(shelf, 4, 2, 5499, at=_days_ago(0))  # second run, a new low
         kirby = queries.games(shelf, queries.ListingQuery(q="kirby"))["rows"][0]
         assert (kirby["best_price"], kirby["at_lowest"]) == (5499, True)
 
     def test_respects_the_condition_being_viewed(self, shelf) -> None:
         add_listing(shelf, 7, "amazon", "Kirby Air Riders - Used", platform="SWITCH2", condition="PRE_OWNED")
-        add_price(shelf, 7, 1, 2999, at="2026-01-01T00:00:00Z")
+        add_price(shelf, 7, 1, 2999, at=_days_ago(1))
         matcher.rematch(shelf)
         new_only = queries.games(shelf, queries.ListingQuery(q="kirby", condition="NEW"))["rows"][0]
         assert new_only["lowest_ever"] == 5999  # the used copy's 2,999 does not count
@@ -212,7 +220,8 @@ class TestOffersWithNoRupeePrice:
         add_listing(shelf, 9, "nistore", "Metroid Prime 4 Beyond (US)", region="US")
         shelf.execute(
             "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, native_price, "
-            "inr_price, in_stock) VALUES (9, 1, '2026-01-01T00:00:00Z', 'USD', 59.99, NULL, 1)"
+            "inr_price, in_stock) VALUES (9, 1, ?, 'USD', 59.99, NULL, 1)",
+            (_days_ago(1),),
         )
         matcher.rematch(shelf)
         return shelf
@@ -228,7 +237,8 @@ class TestOffersWithNoRupeePrice:
         add_listing(unpriced, 10, "amazon", "Hades II")
         unpriced.execute(
             "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, native_price, "
-            "inr_price, in_stock) VALUES (10, 1, '2026-01-01T00:00:00Z', 'USD', 29.99, NULL, 1)"
+            "inr_price, in_stock) VALUES (10, 1, ?, 'USD', 29.99, NULL, 1)",
+            (_days_ago(1),),
         )
         matcher.rematch(unpriced)
         for direction in ("asc", "desc"):
@@ -241,7 +251,7 @@ class TestOffersWithNoRupeePrice:
 class TestWatchStatus:
     def test_a_new_only_watch_ignores_a_used_copy_under_target(self, shelf) -> None:
         add_listing(shelf, 7, "amazon", "Kirby Air Riders - Used", platform="SWITCH2", condition="PRE_OWNED")
-        add_price(shelf, 7, 1, 2999, at="2026-01-01T00:00:00Z")
+        add_price(shelf, 7, 1, 2999, at=_days_ago(1))
         matcher.rematch(shelf)
         item = {"game": "kirby air riders", "platform": "SWITCH2", "target": 4000}
         [any_copy] = queries.watch_status(shelf, [{**item, "condition": "ANY"}])
@@ -329,7 +339,7 @@ class TestWatchStatus:
         ]
         for (lid, store, title, region, price), key in zip(offers, old_keys, strict=True):
             add_listing(conn, lid, store, title, region=region)
-            add_price(conn, lid, 1, price, at="2026-01-01T00:00:00Z")
+            add_price(conn, lid, 1, price, at=_days_ago(1))
             conn.execute(
                 "INSERT INTO game (canonical_title, platform, region) VALUES (?, 'SWITCH', ?)", (key, region)
             )
@@ -356,7 +366,7 @@ class TestWatchStatus:
         paper, not in fact. A watch set to Indian shops only must not see it."""
         shelf.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://p','BROWSER','INR',1,1)")
         add_listing(shelf, 9, "playasia", "NSW™, NSW2™ Metroid Prime 4: Beyond (Asia)", region="ASIA_EN")
-        add_price(shelf, 9, 1, 3500, at="2026-01-01T00:00:00Z")
+        add_price(shelf, 9, 1, 3500, at=_days_ago(1))
         matcher.rematch(shelf)
         item = {"game": "metroid prime 4 beyond", "platform": "SWITCH", "target": 4000}
         [every] = queries.watch_status(shelf, [{**item, "shops": "ALL"}])
@@ -379,26 +389,27 @@ class TestWatchStatus:
 
     def test_sorts_by_actionability_hit_then_lowest_ever_then_in_stock_then_alpha(self, conn) -> None:
         """Order: (1) target hit, (2) LOWEST EVER, (3) in-stock, (4) alphabetical."""
+        d1, d2 = _days_ago(2), _days_ago(1)
         # A: out-of-stock (even though title starts with A)
         add_listing(conn, 1, "nistore", "Alpha OOS")
-        add_price(conn, 1, 1, 3000, at="2026-01-01T00:00:00Z", in_stock=0)
+        add_price(conn, 1, 1, 3000, at=d1, in_stock=0)
         # B: in-stock, not lowest ever, not a hit
         add_listing(conn, 2, "nistore", "Beta InStock")
-        add_price(conn, 2, 1, 2500, at="2026-01-01T00:00:00Z")
-        add_price(conn, 2, 2, 3500, at="2026-01-02T00:00:00Z")
+        add_price(conn, 2, 1, 2500, at=d1)
+        add_price(conn, 2, 2, 3500, at=d2)
         # C: in-stock, at lowest ever (2 runs), not a hit
         add_listing(conn, 3, "nistore", "Gamma Lowest")
-        add_price(conn, 3, 1, 4000, at="2026-01-01T00:00:00Z")
-        add_price(conn, 3, 2, 3000, at="2026-01-02T00:00:00Z")
+        add_price(conn, 3, 1, 4000, at=d1)
+        add_price(conn, 3, 2, 3000, at=d2)
         # Z: target hit (even though title starts with Z)
         add_listing(conn, 4, "nistore", "Zeta Hit")
-        add_price(conn, 4, 1, 2000, at="2026-01-01T00:00:00Z")
+        add_price(conn, 4, 1, 2000, at=d1)
         # D: in-stock, not lowest ever (alphabetically after Beta)
         add_listing(conn, 5, "nistore", "Delta InStock")
-        add_price(conn, 5, 1, 3000, at="2026-01-01T00:00:00Z")
+        add_price(conn, 5, 1, 3000, at=d1)
         # C2: lowercase title between Beta and Delta to pin case-insensitive sorting
         add_listing(conn, 6, "nistore", "charlie instock")
-        add_price(conn, 6, 1, 3000, at="2026-01-01T00:00:00Z")
+        add_price(conn, 6, 1, 3000, at=d1)
         matcher.rematch(conn)
 
         items = [
@@ -503,12 +514,13 @@ class TestHealth:
 class TestListings:
     @pytest.fixture(autouse=True)
     def catalogue(self, conn) -> None:
+        recent = _days_ago(1)
         add_listing(conn, 1, "nistore", "Zelda Tears of the Kingdom")
         add_listing(conn, 2, "nistore", "Mario Kart World", platform="SWITCH2")
         add_listing(conn, 3, "amazon", "Metroid Dread", condition="PRE_OWNED", region="JP")
-        add_price(conn, 1, 1, 4299, at="2026-08-01")
-        add_price(conn, 2, 1, 4999, at="2026-08-01")
-        add_price(conn, 3, 1, 1999, at="2026-08-01", in_stock=0)
+        add_price(conn, 1, 1, 4299, at=recent)
+        add_price(conn, 2, 1, 4999, at=recent)
+        add_price(conn, 3, 1, 1999, at=recent, in_stock=0)
 
     def test_sorts_over_the_whole_table_not_the_returned_page(self, conn) -> None:
         """The bug this design prevents.
@@ -559,7 +571,7 @@ class TestListings:
         assert first["total"] == second["total"] == 3
 
     def test_only_the_latest_price_per_listing_is_shown(self, conn) -> None:
-        add_price(conn, 1, 2, 3299, at="2026-08-15")
+        add_price(conn, 1, 2, 3299, at=_days_ago(0))
         result = queries.listings(conn, queries.ListingQuery(q="zelda"))
         assert result["rows"][0]["inr_price"] == 3299
 
@@ -718,12 +730,13 @@ class TestFacets:
         assert {r["region"] for r in facets["regions"]} == {"IN", "JP"}
 
     def test_counts_respect_other_filters_but_not_their_own(self, conn) -> None:
+        recent = _days_ago(1)
         add_listing(conn, 1, "nistore", "Zelda")
         add_listing(conn, 2, "amazon", "Mario", platform="SWITCH2", region="JP")
         add_listing(conn, 3, "amazon", "Kirby", platform="SWITCH2")
-        add_price(conn, 1, 1, 100, at="2026-08-01")
-        add_price(conn, 2, 1, 100, at="2026-08-01", in_stock=0)
-        add_price(conn, 3, 1, 100, at="2026-08-01")
+        add_price(conn, 1, 1, 100, at=recent)
+        add_price(conn, 2, 1, 100, at=recent, in_stock=0)
+        add_price(conn, 3, 1, 100, at=recent)
 
         def counts(**kw: object) -> tuple[dict[str, int], dict[str, int]]:
             f = queries.facets(conn, queries.ListingQuery(**kw))  # type: ignore[arg-type]
@@ -838,7 +851,8 @@ def _oracle_listings(conn: sqlite3.Connection, q: queries.ListingQuery) -> dict:
     rows = [
         dict(r)
         for r in conn.execute(
-            f"{_ORACLE_LATEST_CTE} SELECT l.id, l.raw_title, l.url, l.region, l.platform, l.condition, "
+            f"{_ORACLE_LATEST_CTE} SELECT l.id, l.raw_title, l.url, l.image_url, l.region, l.platform, "
+            f"l.condition, "
             f"s.name AS store, latest.inr_price, latest.native_price, latest.native_currency, "
             f"latest.in_stock, latest.captured_at, "
             f"CASE WHEN previous.inr_price IS NOT NULL AND previous.inr_price != 0 "
@@ -859,6 +873,7 @@ def _oracle_listings(conn: sqlite3.Connection, q: queries.ListingQuery) -> dict:
 @pytest.fixture
 def populated(conn: sqlite3.Connection) -> sqlite3.Connection:
     """Every awkward case grounding named, in one database."""
+    d1, d2 = _days_ago(2), _days_ago(1)
     add_listing(conn, 1, "nistore", "Zelda Tears of the Kingdom")
     add_listing(conn, 2, "amazon", "Mario Kart World", platform="SWITCH2")
     add_listing(conn, 3, "nistore", "Metroid Prime", region="JP", condition="PRE_OWNED")
@@ -866,20 +881,22 @@ def populated(conn: sqlite3.Connection) -> sqlite3.Connection:
     add_listing(conn, 5, "nistore", "Pikmin 4")  # NO price points at all
     add_listing(conn, 6, "amazon", "Kirby Forgotten Land")  # NULL inr_price
 
-    add_price(conn, 1, 1, 4999, at="2026-01-01T00:00:00Z")
-    add_price(conn, 1, 2, 3999, at="2026-01-02T00:00:00Z")
-    add_price(conn, 2, 1, 5999, at="2026-01-01T00:00:00Z")
-    add_price(conn, 2, 2, 5999, at="2026-01-02T00:00:00Z")  # unchanged: not a mover
-    add_price(conn, 3, 1, 2499, at="2026-01-01T00:00:00Z", in_stock=0)
-    add_price(conn, 3, 2, 1999, at="2026-01-02T00:00:00Z", in_stock=0)
-    add_price(conn, 4, 1, 6999, at="2026-01-01T00:00:00Z")
+    add_price(conn, 1, 1, 4999, at=d1)
+    add_price(conn, 1, 2, 3999, at=d2)
+    add_price(conn, 2, 1, 5999, at=d1)
+    add_price(conn, 2, 2, 5999, at=d2)  # unchanged: not a mover
+    add_price(conn, 3, 1, 2499, at=d1, in_stock=0)
+    add_price(conn, 3, 2, 1999, at=d2, in_stock=0)
+    add_price(conn, 4, 1, 6999, at=d1)
     conn.execute(
         "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, "
-        "native_price, inr_price, in_stock) VALUES (6,1,'2026-01-01T00:00:00Z','USD',59.99,NULL,1)"
+        "native_price, inr_price, in_stock) VALUES (6,1,?,'USD',59.99,NULL,1)",
+        (d1,),
     )
     conn.execute(
         "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, "
-        "native_price, inr_price, in_stock) VALUES (6,2,'2026-01-02T00:00:00Z','USD',49.99,NULL,1)"
+        "native_price, inr_price, in_stock) VALUES (6,2,?,'USD',49.99,NULL,1)",
+        (d2,),
     )
     return conn
 
@@ -1044,3 +1061,204 @@ class TestMultiValueFilters:
         add_price(conn, 1, 2, 100, at="2026-08-15")
 
         assert queries.movers(conn) == []
+
+
+class TestStaleAndDisabledOffers:
+    """R1: Disabled stores and stale stores (last 'ok' run > STALE_AFTER_DAYS)
+    stay visible in history, but are marked in_stock=0 and cannot win best offer."""
+
+    def test_disabled_store_offer_is_not_in_stock_and_does_not_win_best_offer(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        conn.execute(
+            "INSERT INTO store VALUES ('disabled_shop','Disabled Shop','https://d','SHOPIFY','INR',2,0)"
+        )
+        recent = _days_ago(0)
+        add_listing(conn, 1, "disabled_shop", "Zelda Tears of the Kingdom")
+        add_listing(conn, 2, "nistore", "Zelda Tears of the Kingdom")
+        add_price(conn, 1, 1, 2999, at=recent, in_stock=1)
+        add_price(conn, 2, 1, 4499, at=recent, in_stock=1)
+        conn.execute("INSERT INTO run_store VALUES (1, 'disabled_shop', 'ok', 1, 100, NULL)")
+        conn.execute("INSERT INTO run_store VALUES (1, 'nistore', 'ok', 1, 100, NULL)")
+        matcher.rematch(conn)
+
+        all_rows = queries.listings(conn, queries.ListingQuery(in_stock_only=False))["rows"]
+        by_id = {r["id"]: r for r in all_rows}
+        assert set(by_id) == {1, 2}
+        assert by_id[1]["in_stock"] == 0
+        assert by_id[2]["in_stock"] == 1
+
+        in_stock_rows = queries.listings(conn, queries.ListingQuery(in_stock_only=True))["rows"]
+        assert [r["id"] for r in in_stock_rows] == [2]
+
+        [game] = queries.games(conn, queries.ListingQuery())["rows"]
+        assert (game["best_price"], game["best_store"], game["best_in_stock"]) == (4499, "NI Store", True)
+
+    def test_stale_ok_run_older_than_3_days_marks_offer_not_in_stock_and_loses_best_offer(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        stale_at = _days_ago(queries.STALE_AFTER_DAYS + 1)
+        fresh_at = _days_ago(1)
+        add_listing(conn, 1, "amazon", "Super Mario Bros. Wonder")
+        add_listing(conn, 2, "nistore", "Super Mario Bros. Wonder")
+        add_price(conn, 1, 1, 2999, at=stale_at, in_stock=1)
+        conn.execute("INSERT INTO run_store VALUES (1, 'amazon', 'ok', 1, 100, NULL)")
+        add_price(conn, 2, 2, 4299, at=fresh_at, in_stock=1)
+        conn.execute("INSERT INTO run_store VALUES (2, 'nistore', 'ok', 1, 100, NULL)")
+        matcher.rematch(conn)
+
+        all_rows = queries.listings(conn, queries.ListingQuery(in_stock_only=False))["rows"]
+        by_id = {r["id"]: r for r in all_rows}
+        assert by_id[1]["in_stock"] == 0
+        assert by_id[2]["in_stock"] == 1
+
+        in_stock_rows = queries.listings(conn, queries.ListingQuery(in_stock_only=True))["rows"]
+        assert [r["id"] for r in in_stock_rows] == [2]
+
+        [game] = queries.games(conn, queries.ListingQuery())["rows"]
+        assert (game["best_price"], game["best_store"], game["best_in_stock"]) == (4299, "NI Store", True)
+
+    def test_fresh_ok_run_within_3_days_remains_in_stock(self, conn: sqlite3.Connection) -> None:
+        yesterday = _days_ago(1)
+        add_listing(conn, 1, "nistore", "Pikmin 4")
+        add_price(conn, 1, 1, 3999, at=yesterday, in_stock=1)
+        conn.execute("INSERT INTO run_store VALUES (1, 'nistore', 'ok', 1, 100, NULL)")
+
+        [row] = queries.listings(conn, queries.ListingQuery(in_stock_only=True))["rows"]
+        assert row["id"] == 1
+        assert row["in_stock"] == 1
+
+    def test_failed_run_today_does_not_refresh_store_whose_last_ok_run_was_4_days_ago(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        add_listing(conn, 1, "amazon", "Hades")
+        add_price(conn, 1, 1, 2999, at=_days_ago(4), in_stock=1)
+        conn.execute("INSERT INTO run_store VALUES (1, 'amazon', 'ok', 1, 100, NULL)")
+        conn.execute(
+            "INSERT INTO run (id, started_at, finished_at) VALUES (2, ?, ?)",
+            (_days_ago(0), _days_ago(0)),
+        )
+        conn.execute("INSERT INTO run_store VALUES (2, 'amazon', 'failed', 0, 50, 'blocked')")
+
+        [row] = queries.listings(conn, queries.ListingQuery())["rows"]
+        assert row["in_stock"] == 0
+        assert queries.listings(conn, queries.ListingQuery(in_stock_only=True))["total"] == 0
+
+    def test_facets_in_stock_only_excludes_disabled_and_stale_stores(self, conn: sqlite3.Connection) -> None:
+        conn.execute("INSERT INTO store VALUES ('disabled_shop','Disabled','https://d','SHOPIFY','INR',2,0)")
+        add_listing(conn, 1, "disabled_shop", "Game A")
+        add_listing(conn, 2, "amazon", "Game B")
+        add_listing(conn, 3, "nistore", "Game C")
+        add_price(conn, 1, 1, 1000, at=_days_ago(0), in_stock=1)
+        add_price(conn, 2, 2, 1000, at=_days_ago(4), in_stock=1)
+        add_price(conn, 3, 3, 1000, at=_days_ago(1), in_stock=1)
+        conn.execute("INSERT INTO run_store VALUES (1, 'disabled_shop', 'ok', 1, 10, NULL)")
+        conn.execute("INSERT INTO run_store VALUES (2, 'amazon', 'ok', 1, 10, NULL)")
+        conn.execute("INSERT INTO run_store VALUES (3, 'nistore', 'ok', 1, 10, NULL)")
+
+        f = queries.facets(conn, queries.ListingQuery(in_stock_only=True))
+        counts = {s["id"]: s["n"] for s in f["stores"]}
+        assert counts == {"disabled_shop": 0, "amazon": 0, "nistore": 1}
+
+
+class TestGameImageUrl:
+    def test_prefers_in_stock_new_listing_image_url_and_ignores_invalid_urls(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        recent = _days_ago(1)
+        add_listing(conn, 1, "nistore", "Zelda Tears of the Kingdom", image_url="javascript:alert(1)")
+        add_listing(
+            conn,
+            2,
+            "amazon",
+            "Zelda Tears of the Kingdom - Pre-Owned",
+            condition="PRE_OWNED",
+            image_url="https://cdn.example/used.jpg",
+        )
+        add_listing(
+            conn,
+            3,
+            "nistore",
+            "Zelda Tears of the Kingdom (New)",
+            condition="NEW",
+            image_url="https://cdn.example/new-oos.jpg",
+        )
+        add_listing(
+            conn,
+            4,
+            "amazon",
+            "Zelda Tears of the Kingdom",
+            condition="NEW",
+            image_url="https://cdn.example/new-instock.jpg",
+        )
+        add_price(conn, 1, 1, 4000, at=recent, in_stock=1)
+        add_price(conn, 2, 1, 2500, at=recent, in_stock=1)
+        add_price(conn, 3, 1, 3500, at=recent, in_stock=0)
+        add_price(conn, 4, 1, 4500, at=recent, in_stock=1)
+        matcher.rematch(conn)
+
+        [game] = queries.games(conn, queries.ListingQuery())["rows"]
+        assert game["image_url"] == "https://cdn.example/new-instock.jpg"
+        # Single-MIN bare-column invariant: best_price/best_store still come from cheapest in-stock row (2).
+        assert (game["best_price"], game["best_store"], game["best_url"]) == (2500, "Amazon", "https://x/2")
+
+    def test_image_url_is_none_when_no_valid_http_image_exists(self, shelf: sqlite3.Connection) -> None:
+        rows = queries.games(shelf, queries.ListingQuery())["rows"]
+        assert all(r["image_url"] is None for r in rows)
+
+    def test_uses_game_cover_url_when_listings_have_no_image_and_preserves_best_offer_invariant(
+        self, shelf: sqlite3.Connection
+    ) -> None:
+        shelf.execute(
+            "UPDATE game SET cover_url = 'https://titledb.example/metroid.jpg' "
+            "WHERE canonical_title = 'metroid prime 4 beyond' AND platform = 'SWITCH' AND region = 'ASIA_EN'"
+        )
+        metroid = queries.games(shelf, queries.ListingQuery(q="metroid"))["rows"][0]
+        assert metroid["image_url"] == "https://titledb.example/metroid.jpg"
+        # Single-MIN bare-column invariant: best_price/best_store/best_url still come from listing 2 (Amazon).
+        assert (metroid["best_price"], metroid["best_store"], metroid["best_url"]) == (
+            4499,
+            "Amazon",
+            "https://x/2",
+        )
+
+    def test_invalid_game_cover_url_falls_back_to_listing_image_url(self, conn: sqlite3.Connection) -> None:
+        recent = _days_ago(1)
+        add_listing(conn, 1, "nistore", "Hades", image_url="https://cdn.example/hades.jpg")
+        add_price(conn, 1, 1, 2999, at=recent, in_stock=1)
+        matcher.rematch(conn)
+        conn.execute("UPDATE game SET cover_url = 'javascript:alert(1)' WHERE canonical_title = 'hades'")
+
+        [game] = queries.games(conn, queries.ListingQuery())["rows"]
+        assert game["image_url"] == "https://cdn.example/hades.jpg"
+
+
+class TestGameHistory:
+    def test_returns_chronological_multi_store_history_for_matched_game(
+        self, conn: sqlite3.Connection
+    ) -> None:
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://p','BROWSER','USD',1,1)")
+        add_listing(conn, 1, "nistore", "Metroid Prime 4 Beyond", region="IN", condition="NEW")
+        add_listing(conn, 2, "playasia", "Metroid Prime 4 Beyond (Asia)", region="ASIA_EN", condition="NEW")
+        add_listing(conn, 3, "nistore", "Metroid Prime 4 Beyond", platform="SWITCH2", region="IN")
+        add_price(conn, 1, 1, 4999, at="2026-11-01T00:00:00Z", in_stock=1)
+        add_price(conn, 2, 2, 4200, at="2026-11-02T00:00:00Z", in_stock=1)
+        add_price(conn, 1, 3, 4599, at="2026-11-03T00:00:00Z", in_stock=0)
+        add_price(conn, 3, 3, 5999, at="2026-11-03T00:00:00Z", in_stock=1)
+        matcher.rematch(conn)
+
+        series = queries.game_history(conn, "metroid prime 4 beyond", platform="SWITCH")
+        assert len(series) == 3
+        assert [(p["listing_id"], p["store_id"], p["inr_price"], p["in_stock"]) for p in series] == [
+            (1, "nistore", 4999.0, True),
+            (2, "playasia", 4200.0, True),
+            (1, "nistore", 4599.0, False),
+        ]
+        assert [p["ships_from_abroad"] for p in series] == [False, True, False]
+        assert series[0]["store"] == "NI Store"
+        assert series[1]["region"] == "ASIA_EN"
+        assert series[1]["condition"] == "NEW"
+
+    def test_returns_empty_for_blank_or_unknown_game(self, shelf: sqlite3.Connection) -> None:
+        assert queries.game_history(shelf, "") == []
+        assert queries.game_history(shelf, "nonexistent game", platform="SWITCH") == []

@@ -75,13 +75,14 @@ class TestDashboardPage:
         assert "Switch cartridge prices" in response.text
 
     def test_offers_every_capability_as_a_control(self, client: TestClient) -> None:
-        """No terminal menu -- everything is driven from this page."""
+        """Dashboard exposes Collect prices and Fetch covers without removed controls."""
         body = client.get("/").text
-        for action in ("collect", "probe", "fx", "reset-corrections"):
+        for action in ("collect", "covers"):
             assert f'data-action="{action}"' in body
-
-    def test_offers_the_broken_store_picker(self, client: TestClient) -> None:
-        assert 'id="fixStore"' in client.get("/").text
+        for removed in ("probe", "fx", "reset-corrections"):
+            assert f'data-action="{removed}"' not in body
+        assert 'id="fixStore"' not in body
+        assert 'id="fixOpen"' not in body
 
     def test_serves_its_script_from_disk_not_a_cdn(self, client: TestClient) -> None:
         """An offline exe pointing at a CDN loses all interactivity, silently.
@@ -90,9 +91,9 @@ class TestDashboardPage:
         used by nothing. app.js is now the only script, and the rule is the same.)
         """
         body = client.get("/").text
-        assert "/static/app.js" in body
+        assert "/static/js/main.js" in body
         assert "cdn." not in body and "unpkg" not in body and "://" not in body.split("<body>")[0]
-        assert client.get("/static/app.js").status_code == 200
+        assert client.get("/static/js/main.js").status_code == 200
 
 
 class TestDataEndpoints:
@@ -458,6 +459,16 @@ class TestActions:
         assert client.post("/actions/probe").status_code == 200
         assert "probe" in spawned[0]
 
+    def test_covers_starts_worker_and_rejects_when_active(self, client, spawned) -> None:
+        response = client.post("/actions/covers")
+        assert response.status_code == 200
+        assert response.json()["kind"] == "covers"
+        assert "covers" in spawned[0]
+
+        conflict = client.post("/actions/covers")
+        assert conflict.status_code == 409
+        assert "already going" in conflict.json()["error"]
+
     def test_inspect_opens_a_named_store(self, client, spawned) -> None:
         assert client.post("/actions/inspect/amazon_in").status_code == 200
         assert "inspect" in spawned[0]
@@ -509,19 +520,12 @@ class TestProgressStream:
 
 
 class TestFirstRunGuidance:
-    """Collecting before checking stores is the classic first-run mistake.
+    """Dashboard always leads with Collect prices without a Check stores prompt."""
 
-    The shipped store kinds are hypotheses -- most were wrong when this was
-    last run against live sites -- so a collection before probe produces a
-    wall of failures that read as broken code rather than uncorrected config.
-    """
-
-    def test_tells_a_new_user_to_check_stores_first(self, client: TestClient) -> None:
-        assert "Start with" in client.get("/").text
-
-    def test_leads_with_check_stores_before_anything_has_been_probed(self, client: TestClient) -> None:
+    def test_leads_with_collect_before_anything_has_been_probed(self, client: TestClient) -> None:
         body = client.get("/").text
-        assert '<button class="primary" data-action="probe">' in body
+        assert '<button class="primary" data-action="collect">' in body
+        assert "Start with" not in body
 
     def test_leads_with_collect_once_the_stores_have_been_checked(self, client: TestClient) -> None:
         from switch_tracker.config import overrides
@@ -692,7 +696,7 @@ class TestAssetCacheBusting:
 
         body = client.get("/").text
         version = resources.asset_version()
-        assert f"/static/app.js?v={version}" in body
+        assert f"/static/js/main.js?v={version}" in body
         assert f"/static/app.css?v={version}" in body
 
     def test_the_version_is_not_a_constant(self) -> None:
@@ -700,6 +704,12 @@ class TestAssetCacheBusting:
         from switch_tracker import resources
 
         assert resources.asset_version() not in ("", "0", "1")
+
+    def test_static_assets_return_no_cache_for_etag_revalidation(self, client: TestClient) -> None:
+        for path in ("/static/app.css", "/static/js/main.js"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.headers.get("cache-control") == "no-cache"
 
 
 class TestListingFilterEncoding:
@@ -780,3 +790,191 @@ class TestListingFilterEncoding:
             assert seen["games"].domestic_only is expected  # type: ignore[attr-defined]
             assert client.get("/api/facets", params=params).status_code == 200
             assert seen["facets"].domestic_only is expected  # type: ignore[attr-defined]
+
+
+class TestHttpCachingAndCompression:
+    """B2: Weak ETag / 304, run-keyed read cache invalidation, and SSE-safe GZip."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/summary",
+            "/api/health",
+            "/api/movers",
+            "/api/facets",
+            "/api/games",
+            "/api/listings",
+            "/api/game-history?game=zelda&platform=SWITCH",
+        ],
+    )
+    def test_read_endpoints_return_etag_cache_control_and_304(self, client: TestClient, path: str) -> None:
+        first = client.get(path)
+        assert first.status_code == 200
+        etag = first.headers.get("etag")
+        assert etag is not None and etag.startswith('W/"')
+        assert first.headers.get("cache-control") == "public, max-age=60, stale-while-revalidate=300"
+
+        second = client.get(path, headers={"If-None-Match": etag})
+        assert second.status_code == 304
+        assert second.headers.get("etag") == etag
+        assert second.content == b""
+
+    def test_cache_serves_hits_and_invalidates_when_new_run_is_inserted(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from switch_tracker.web.routers import data
+
+        calls = 0
+        real_summary = data.queries.summary
+
+        def counted_summary(conn: sqlite3.Connection) -> dict[str, int]:
+            nonlocal calls
+            calls += 1
+            return real_summary(conn)
+
+        monkeypatch.setattr(data.queries, "summary", counted_summary)
+
+        r1 = client.get("/api/summary")
+        r2 = client.get("/api/summary")
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert r1.headers["etag"] == r2.headers["etag"]
+        assert calls == 1  # second hit served from run-keyed in-memory cache
+
+        # Insert a new run: data_version changes, ETag changes, cache invalidates.
+        app_conn: sqlite3.Connection = client.app.dependency_overrides[deps.get_conn]()  # type: ignore[union-attr]
+        app_conn.execute(
+            "INSERT INTO run (started_at, finished_at) "
+            "VALUES ('2026-12-03T00:00:00Z', '2026-12-03T00:05:00Z')"
+        )
+
+        r3 = client.get("/api/summary", headers={"If-None-Match": r1.headers["etag"]})
+        assert r3.status_code == 200
+        assert r3.headers["etag"] != r1.headers["etag"]
+        assert calls == 2
+
+    def test_gzip_compresses_large_json_responses(self, client: TestClient) -> None:
+        app_conn: sqlite3.Connection = client.app.dependency_overrides[deps.get_conn]()  # type: ignore[union-attr]
+        app_conn.execute("INSERT INTO store VALUES ('a','Store A','https://a','SHOPIFY','INR',2,1)")
+        app_conn.execute(
+            "INSERT INTO run (id, started_at, finished_at) "
+            "VALUES (1, '2026-12-03T00:00:00Z', '2026-12-03T00:01:00Z')"
+        )
+        for i in range(1, 25):
+            app_conn.execute(
+                "INSERT INTO listing (id, store_id, sku, url, raw_title, platform, region,"
+                " first_seen, last_seen) VALUES (?, 'a', ?, ?, ?, 'SWITCH', 'IN', 't', 't')",
+                (i, f"sku{i}", f"https://a/product/{i}", f"Nintendo Switch Adventure Game Edition {i}"),
+            )
+            app_conn.execute(
+                "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, native_price,"
+                " inr_price, in_stock) VALUES (?, 1, '2026-12-03T00:01:00Z', 'INR', 3999, 3999, 1)",
+                (i,),
+            )
+
+        response = client.get("/api/listings", headers={"Accept-Encoding": "gzip"})
+        assert response.status_code == 200
+        assert response.headers.get("content-encoding") == "gzip"
+        assert response.json()["total"] == 24
+
+    def test_sse_events_endpoint_is_never_gzip_compressed(self, client: TestClient) -> None:
+        run_id = client.post("/actions/collect").json()["run_id"]
+        app_conn: sqlite3.Connection = client.app.dependency_overrides[deps.get_conn]()  # type: ignore[union-attr]
+        from switch_tracker.events.writer import EventWriter
+
+        writer = EventWriter(app_conn, run_id)
+        for page in range(1, 20):
+            writer.page("nistore", page=page, count=page * 10)
+        writer.run_finished()
+
+        with client.stream(
+            "GET", f"/api/runs/{run_id}/events?request_from=0", headers={"Accept-Encoding": "gzip"}
+        ) as stream:
+            body = "".join(stream.iter_text())
+            assert stream.headers.get("content-type", "").startswith("text/event-stream")
+            assert "content-encoding" not in stream.headers
+        assert len(body) > 500
+        assert "run_finished" in body
+
+    def test_concurrent_reads_do_not_race_on_shared_connection(self, client: TestClient) -> None:
+        """Concurrent /api/watchlist, /api/games, and /api/facets requests serialize on deps.db_lock."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        put = client.put("/api/watchlist", json={"game": "hades", "platform": "SWITCH", "target": 2500})
+        assert put.status_code == 200
+
+        paths = [
+            "/api/watchlist",
+            "/api/games?shops=INDIA",
+            "/api/facets?shops=INDIA",
+            "/api/summary",
+            "/api/health",
+            "/api/movers",
+        ] * 4
+
+        def fetch(path: str) -> int:
+            return client.get(path).status_code
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            statuses = list(pool.map(fetch, paths))
+        assert statuses == [200] * len(paths)
+
+
+class TestGameHistoryEndpoint:
+    """B3: GET /api/game-history and image_url projection in /api/games."""
+
+    def test_game_history_and_image_url_end_to_end(self, client: TestClient) -> None:
+        from datetime import UTC, datetime
+
+        from switch_tracker.core import matcher
+
+        now = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+        app_conn: sqlite3.Connection = client.app.dependency_overrides[deps.get_conn]()  # type: ignore[union-attr]
+        app_conn.execute("INSERT INTO store VALUES ('a','Store A','https://a','SHOPIFY','INR',2,1)")
+        app_conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://p','BROWSER','USD',1,1)")
+        app_conn.execute(
+            "INSERT INTO listing (id, store_id, sku, url, raw_title, platform, region, condition, image_url,"
+            " first_seen, last_seen) VALUES (1, 'a', 's1', 'https://a/1', 'Metroid Dread', 'SWITCH', 'IN',"
+            " 'NEW', 'https://cdn.example/metroid.jpg', 't', 't')"
+        )
+        app_conn.execute(
+            "INSERT INTO listing (id, store_id, sku, url, raw_title, platform, region, condition, image_url,"
+            " first_seen, last_seen) VALUES (2, 'playasia', 's2', 'https://p/2', 'Metroid Dread (Asia)',"
+            " 'SWITCH', 'ASIA_EN', 'NEW', NULL, 't', 't')"
+        )
+        app_conn.execute("INSERT INTO run (id, started_at, finished_at) VALUES (1, ?, ?)", (now, now))
+        app_conn.execute("INSERT INTO run (id, started_at, finished_at) VALUES (2, ?, ?)", (now, now))
+        app_conn.execute(
+            "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, native_price,"
+            " inr_price, in_stock) VALUES (1, 1, '2026-11-01T00:00:00Z', 'INR', 4499, 4499, 1)"
+        )
+        app_conn.execute(
+            "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, native_price,"
+            " inr_price, in_stock) VALUES (2, 1, '2026-11-02T00:00:00Z', 'USD', 45, 3900, 1)"
+        )
+        app_conn.execute(
+            "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, native_price,"
+            " inr_price, in_stock) VALUES (1, 2, ?, 'INR', 4199, 4199, 1)",
+            (now,),
+        )
+        matcher.rematch(app_conn)
+
+        hist = client.get("/api/game-history", params={"game": "metroid dread", "platform": "SWITCH"})
+        assert hist.status_code == 200
+        points = hist.json()
+        assert len(points) == 3
+        assert [(p["listing_id"], p["store_id"], p["inr_price"]) for p in points] == [
+            (1, "a", 4499.0),
+            (2, "playasia", 3900.0),
+            (1, "a", 4199.0),
+        ]
+        assert [p["ships_from_abroad"] for p in points] == [False, True, False]
+
+        games_resp = client.get("/api/games", params={"game": "metroid dread", "platform": "SWITCH"})
+        [game] = games_resp.json()["rows"]
+        assert game["image_url"] == "https://cdn.example/metroid.jpg"
+
+        listings_resp = client.get("/api/listings", params={"game": "metroid dread", "platform": "SWITCH"})
+        listing_images = {row["id"]: row["image_url"] for row in listings_resp.json()["rows"]}
+        assert listing_images == {1: "https://cdn.example/metroid.jpg", 2: None}
+
+        assert client.get("/api/game-history", params={"game": "unknown"}).json() == []

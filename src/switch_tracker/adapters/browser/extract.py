@@ -18,6 +18,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urljoin, urlsplit
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -44,6 +45,52 @@ class Extracted:
     #: must therefore treat "" as "no context available" and fall back to the
     #: title, never as "the card said nothing".
     context: str = ""
+    image_url: str | None = None
+
+
+_PLACEHOLDER_IMAGE_MARKERS = (
+    "transparent-pixel",
+    "grey-pixel",
+    "gray-pixel",
+    "blank.gif",
+    "spacer.gif",
+    "1x1",
+)
+
+
+def _clean_image_url(raw: object, base_url: str) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    candidate = raw.strip()
+    if not candidate:
+        return None
+    lowered = candidate.lower()
+    if lowered.startswith(("data:", "javascript:", "blob:")):
+        return None
+    resolved = urljoin(base_url, candidate) if base_url else candidate
+    parsed = urlsplit(resolved)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    path_lower = parsed.path.lower()
+    if path_lower.endswith(".svg"):
+        return None
+    if any(marker in path_lower for marker in _PLACEHOLDER_IMAGE_MARKERS):
+        return None
+    return resolved
+
+
+def _json_ld_image(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        url = value.get("url") or value.get("contentUrl")
+        return url if isinstance(url, str) else None
+    if isinstance(value, list):
+        for item in value:
+            found = _json_ld_image(item)
+            if found:
+                return found
+    return None
 
 
 async def extract(page: Page, store_id: str, profile: StoreProfile) -> tuple[list[Extracted], str]:
@@ -113,6 +160,7 @@ async def from_json_ld(page: Page) -> list[Extracted]:
                     href=href,
                     in_stock="outofstock" not in availability.lower().replace(" ", "")
                     and "soldout" not in availability.lower().replace(" ", ""),
+                    image_url=_clean_image_url(_json_ld_image(node.get("image")), page.url),
                 )
             )
     return out
@@ -243,6 +291,44 @@ _CARD_SCRAPE = """
       if (m) return (n.textContent ?? '').includes(m[2] ?? '');
       try { return Boolean(n.querySelector(s)); } catch { return false; }
     }),
+    imageUrl: (() => {
+      const usable = (raw) => {
+        if (!raw) return '';
+        const s = String(raw).trim();
+        if (!s) return '';
+        const low = s.toLowerCase();
+        if (low.startsWith('data:') || low.startsWith('javascript:') || low.startsWith('blob:')) return '';
+        const pathOnly = low.split(/[?#]/, 1)[0];
+        if (pathOnly.endsWith('.svg')) return '';
+        if (/(transparent-pixel|grey-pixel|gray-pixel|blank\\.gif|spacer\\.gif|1x1)/.test(pathOnly)) {
+          return '';
+        }
+        return s;
+      };
+      const firstFromSrcset = (srcset) => {
+        if (!srcset) return '';
+        const first = String(srcset).split(',')[0] ?? '';
+        return first.trim().split(/\\s+/)[0] ?? '';
+      };
+      for (const img of n.querySelectorAll('img')) {
+        const w = (img.getAttribute('width') ?? '').trim();
+        const h = (img.getAttribute('height') ?? '').trim();
+        if (w === '1' || h === '1' || w === '0' || h === '0') continue;
+        const candidates = [
+          img.getAttribute('src'),
+          img.getAttribute('data-src'),
+          img.getAttribute('data-lazy-src'),
+          img.getAttribute('data-original'),
+          firstFromSrcset(img.getAttribute('srcset')),
+          firstFromSrcset(img.getAttribute('data-srcset')),
+        ];
+        for (const c of candidates) {
+          const ok = usable(c);
+          if (ok) return ok;
+        }
+      }
+      return '';
+    })(),
   }));
 }
 """
@@ -288,6 +374,7 @@ async def from_selectors(page: Page, profile: StoreProfile) -> list[Extracted]:
                     href,
                     not row.get("oos"),
                     context=str(row.get("spacedText") or row.get("cardText") or ""),
+                    image_url=_clean_image_url(row.get("imageUrl"), page.url),
                 )
             )
 

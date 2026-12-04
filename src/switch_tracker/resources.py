@@ -48,7 +48,7 @@ def asset_version() -> str:
     the answer cannot change within a process -- the files ship inside it.
     """
     newest = max(
-        (path.stat().st_mtime for path in static_dir().iterdir() if path.is_file()),
+        (path.stat().st_mtime for path in static_dir().rglob("*") if path.is_file()),
         default=0.0,
     )
     return f"{int(newest):x}"
