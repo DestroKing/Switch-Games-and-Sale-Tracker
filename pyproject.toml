@@ -4,7 +4,8 @@ version = "0.3.0"
 description = "Local price tracker for Nintendo Switch / Switch 2 physical cartridges at Indian retailers"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.115,<0.165",
+    "fastapi>=0.115",
+    "opentelemetry-api<1.46",
     "uvicorn>=0.32",
     "jinja2>=3.1",
     "httpx>=0.27",
