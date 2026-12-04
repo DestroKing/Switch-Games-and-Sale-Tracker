@@ -21,7 +21,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 
+from switch_tracker.events.models import RunEvent
 from switch_tracker.events.reader import EventReader
+from switch_tracker.web import deps
 from switch_tracker.web.deps import get_conn
 
 Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
@@ -40,17 +42,25 @@ async def _stream(conn: sqlite3.Connection, run_id: int, after_seq: int) -> Asyn
     cursor = after_seq
     waited = 0.0
 
+    def _read_since(after: int) -> list[RunEvent]:
+        with deps.db_lock:
+            return reader.since(run_id, after)
+
+    def _is_finished() -> bool:
+        with deps.db_lock:
+            return reader.is_finished(run_id)
+
     while waited < MAX_STREAM_S:
         # to_thread: sqlite3 is blocking, and this loop shares an event loop
         # with every other request the dashboard is serving.
-        events = await asyncio.to_thread(reader.since, run_id, cursor)
+        events = await asyncio.to_thread(_read_since, cursor)
         for event in events:
             cursor = event.seq
             payload = json.dumps(asdict(event), default=str)
             # The SSE id lets the browser's own reconnect resume the cursor.
             yield f"id: {event.seq}\nevent: {event.kind}\ndata: {payload}\n\n"
 
-        if await asyncio.to_thread(reader.is_finished, run_id):
+        if await asyncio.to_thread(_is_finished):
             return
 
         await asyncio.sleep(POLL_INTERVAL_S)

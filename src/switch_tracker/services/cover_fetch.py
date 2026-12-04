@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
+import socket
 import sqlite3
 import tempfile
 import time
@@ -26,6 +28,8 @@ TITLEDB_URL = "https://raw.githubusercontent.com/blawar/titledb/master/US.en.jso
 TITLEDB_TIMEOUT_S = 60.0
 OG_FETCH_TIMEOUT_S = 6.0
 OG_CONCURRENCY = 6
+OG_MAX_BYTES = 256 * 1024
+OG_MAX_REDIRECTS = 5
 
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -118,6 +122,12 @@ _UK_TO_US_SPELLING: dict[str, str] = {
 _MIN_PREFIX_WORDS = 2
 _MIN_PREFIX_CHARS = 10
 
+#: Sequel numbers that must never be dropped by the longest-prefix fallback
+#: (e.g. "metroid prime 4 beyond" must not match "metroid prime").
+_SEQUEL_TOKENS = frozenset(
+    {str(n) for n in range(2, 13)} | {"ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class CoverStats:
@@ -145,6 +155,97 @@ def _is_bot_walled(url: str) -> bool:
     if not host:
         return True
     return any(host == blocked or host.endswith(f".{blocked}") for blocked in _BOT_WALLED_HOSTS)
+
+
+def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return (
+        not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        )
+        and ip.is_global
+    )
+
+
+def _is_safe_public_url(url: str) -> bool:
+    """Reject non-http(s) URLs and hosts resolving to private/loopback/link-local IPs."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = parsed.hostname
+    if not host:
+        return False
+    try:
+        return _is_public_ip(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if not _is_public_ip(ip):
+            return False
+    return True
+
+
+async def _fetch_og(client: httpx.AsyncClient, url: str) -> str | None:
+    """Fetch an HTML store page safely (SSRF-checked redirects, HTML only, <= 256 KB)."""
+    current_url = _valid_http_url(url)
+    try:
+        for _ in range(OG_MAX_REDIRECTS + 1):
+            if current_url is None:
+                return None
+            if not await asyncio.to_thread(_is_safe_public_url, current_url):
+                return None
+            async with client.stream(
+                "GET",
+                current_url,
+                follow_redirects=False,
+                timeout=OG_FETCH_TIMEOUT_S,
+            ) as response:
+                if response.is_redirect:
+                    location = response.headers.get("location")
+                    if not location:
+                        return None
+                    current_url = _valid_http_url(urljoin(str(response.url), location))
+                    continue
+                if response.status_code >= 400:
+                    return None
+                content_type = response.headers.get("content-type", "").strip().lower()
+                if not content_type.startswith("text/html"):
+                    return None
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    remaining = OG_MAX_BYTES - total
+                    if remaining <= 0:
+                        break
+                    if len(chunk) > remaining:
+                        chunks.append(chunk[:remaining])
+                        total += remaining
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                encoding = response.encoding or "utf-8"
+                html = b"".join(chunks).decode(encoding, errors="replace")
+                return extract_og_image(html, str(response.url))
+    except (httpx.HTTPError, OSError):
+        return None
+    return None
 
 
 def parse_titledb_index(raw: dict[str, Any]) -> dict[str, str]:
@@ -359,6 +460,8 @@ def _lookup_in_index(
 
     norm_words = norm_title.split()
     for end in range(len(norm_words) - 1, _MIN_PREFIX_WORDS - 1, -1):
+        if any(token in _SEQUEL_TOKENS for token in norm_words[end:]):
+            break
         prefix = " ".join(norm_words[:end])
         if len(prefix) < _MIN_PREFIX_CHARS:
             break
@@ -432,8 +535,14 @@ async def enrich_missing_covers(
     remaining: list[tuple[str, str]] = []
 
     for key in missing:
-        canonical_title, _platform = key
-        url = _valid_http_url(_lookup_in_index(canonical_title, index, normalized_index))
+        canonical_title, platform = key
+        # TitleDB only indexes Switch 1 eShop titles; never match Switch 2 games
+        # against Switch 1 box art (let them fall through to store OG fallback).
+        url = (
+            _valid_http_url(_lookup_in_index(canonical_title, index, normalized_index))
+            if platform != "SWITCH2"
+            else None
+        )
         if url is not None:
             updates[key] = url
         else:
@@ -518,16 +627,10 @@ async def run(run_id: int) -> int:
             except (httpx.HTTPError, OSError, ValueError) as exc:
                 events.warning(f"Could not load TitleDB cover index ({exc}); falling back to store pages.")
 
-            async def _fetch_og(url: str) -> str | None:
-                try:
-                    response = await client.get(url, timeout=OG_FETCH_TIMEOUT_S)
-                    if response.status_code >= 400:
-                        return None
-                    return extract_og_image(response.text, str(response.url))
-                except (httpx.HTTPError, OSError):
-                    return None
+            async def _fetch_og_for_client(url: str) -> str | None:
+                return await _fetch_og(client, url)
 
-            stats = await enrich_missing_covers(conn, index, og_fetcher=_fetch_og)
+            stats = await enrich_missing_covers(conn, index, og_fetcher=_fetch_og_for_client)
             if stats.missing == 0:
                 events.warning("Every matched game already has a cover image.")
             else:
@@ -538,7 +641,7 @@ async def run(run_id: int) -> int:
     except Exception as exc:  # noqa: BLE001 - worker must never leave run unfinished
         events.warning(f"Cover fetch stopped early: {exc}")
     finally:
+        conn.execute("UPDATE run SET finished_at = ? WHERE id = ?", (db.now_iso(), run_id))
         events.run_finished()
-        conn.execute("UPDATE run SET finished_at = datetime('now') WHERE id = ?", (run_id,))
         conn.close()
     return 0

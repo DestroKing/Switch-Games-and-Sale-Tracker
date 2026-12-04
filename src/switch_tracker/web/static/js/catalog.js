@@ -214,6 +214,37 @@ function countLine(shown, total, games) {
     : base;
 }
 
+const MOBILE_SORT_OPTIONS = {
+  games: [
+    { value: "price:asc", label: "Sort: Price low → high" },
+    { value: "price:desc", label: "Sort: Price high → low" },
+    { value: "title:asc", label: "Sort: Title A–Z" },
+    { value: "offers:desc", label: "Sort: Most offers" },
+  ],
+  listings: [
+    { value: "price:asc", label: "Sort: Price low → high" },
+    { value: "price:desc", label: "Sort: Price high → low" },
+    { value: "title:asc", label: "Sort: Title A–Z" },
+    { value: "change:asc", label: "Sort: Biggest price drops" },
+    { value: "seen:desc", label: "Sort: Recently seen" },
+  ],
+};
+
+/** Keep the mobile sort <select> aligned with state.view, state.sort, and state.dir. */
+export function syncMobileSort() {
+  const select = $("mobileSort");
+  if (!select) return;
+  const options = MOBILE_SORT_OPTIONS[state.view] || MOBILE_SORT_OPTIONS.games;
+  const current = `${state.sort}:${state.dir}`;
+  const list = options.some((o) => o.value === current)
+    ? options
+    : [...options, { value: current, label: `Sort: ${state.sort} (${state.dir})` }];
+  select.innerHTML = list
+    .map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`)
+    .join("");
+  select.value = current;
+}
+
 /** Bumped by every search(). A reply whose number is no longer current is
  *  dropped: without this, a "Load more" for Games that answered AFTER a switch
  *  to Every listing appended game rows into the listings table, and any two
@@ -223,6 +254,7 @@ let searchSeq = 0;
 export async function search(append = false) {
   const seq = ++searchSeq;
   if (!append) {
+    syncMobileSort();
     $("list").innerHTML = `<div class="tablewrap">${skeleton("skel-row", 12)}</div>`;
     // Every filter, sort and view change ends here, so this one line keeps the
     // address bar bookmarkable. Replace, not push: back leaves the page rather
@@ -410,11 +442,22 @@ export function showGame(game, platform, title) {
   $("view").querySelectorAll("button").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.v === "listings"))
   );
+  if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
+    state.sort = "price";
+    state.dir = "asc";
+  }
   search();
-  $("list").scrollIntoView({ block: "start", behavior: "smooth" });
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const head = $("listingsHead");
+  (head || $("list")).scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+  if (head) {
+    if (!head.hasAttribute("tabindex")) head.setAttribute("tabindex", "-1");
+    head.focus({ preventScroll: true });
+  }
 }
 
 export function initCatalog() {
+  syncMobileSort();
   // Delegated, and bound ONCE at load.
   for (const [containerId, key] of [["storeBoxes", "store"], ["regionBoxes", "region"]]) {
     $(containerId).addEventListener("change", () => {
@@ -553,5 +596,12 @@ export function initCatalog() {
   });
 
   $("stock").addEventListener("change", (e) => { state.inStock = e.target.checked; rerun(); });
+  $("mobileSort")?.addEventListener("change", (e) => {
+    const [sort, dir] = e.target.value.split(":");
+    if (!sort || (dir !== "asc" && dir !== "desc")) return;
+    state.sort = sort;
+    state.dir = dir;
+    rerun();
+  });
   $("reset").addEventListener("click", resetAll);
 }

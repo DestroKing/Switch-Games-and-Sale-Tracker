@@ -851,7 +851,8 @@ def _oracle_listings(conn: sqlite3.Connection, q: queries.ListingQuery) -> dict:
     rows = [
         dict(r)
         for r in conn.execute(
-            f"{_ORACLE_LATEST_CTE} SELECT l.id, l.raw_title, l.url, l.region, l.platform, l.condition, "
+            f"{_ORACLE_LATEST_CTE} SELECT l.id, l.raw_title, l.url, l.image_url, l.region, l.platform, "
+            f"l.condition, "
             f"s.name AS store, latest.inr_price, latest.native_price, latest.native_currency, "
             f"latest.in_stock, latest.captured_at, "
             f"CASE WHEN previous.inr_price IS NOT NULL AND previous.inr_price != 0 "

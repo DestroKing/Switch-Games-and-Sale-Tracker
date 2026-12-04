@@ -314,7 +314,7 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     abroad = _abroad_set()
     rows = _rows(
         conn.execute(
-            f"SELECT l.id, l.store_id, l.raw_title, l.url, l.region, l.platform, l.condition, "
+            f"SELECT l.id, l.store_id, l.raw_title, l.url, l.image_url, l.region, l.platform, l.condition, "
             f"s.name AS store, latest.inr_price, latest.native_price, latest.native_currency, "
             f"{_IN_STOCK} AS in_stock, latest.captured_at, "
             f"CASE "
@@ -355,22 +355,24 @@ _DISPLAY_TITLE = """(
     LIMIT 1
 )"""
 
-#: Official/enriched cover URL stored on the game table. Scalar subquery (not a
-#: bare g.cover_url column) so SQLite's single-MIN(_BEST_RANK) bare-column rule
-#: still holds across the GROUP BY (canonical_title, platform).
+#: Official/enriched cover URL stored on the game table. Projected only on the
+#: outer paginated ``page`` subquery (<= 100 rows) so ``COUNT(*)`` and full-table
+#: grouping never pay for cover lookups.
+#: CONTRACT: expects outer alias ``page`` with columns ``game`` and ``platform``.
 _GAME_COVER_URL = """(
     SELECT TRIM(gc.cover_url)
     FROM game gc
-    WHERE gc.canonical_title = g.canonical_title
-      AND gc.platform = l.platform
+    WHERE gc.canonical_title = page.game
+      AND gc.platform = page.platform
       AND gc.cover_url IS NOT NULL
       AND (TRIM(gc.cover_url) LIKE 'https://%' OR TRIM(gc.cover_url) LIKE 'http://%')
     LIMIT 1
 )"""
 
 #: Box-art URL from listings: prefer an enabled in-stock NEW listing with a
-#: non-empty http(s) image_url. Scalar subquery (not an aggregate) so SQLite's
-#: single-MIN(_BEST_RANK) bare-column rule still holds.
+#: non-empty http(s) image_url. Projected only on the outer paginated ``page``
+#: subquery (<= 100 rows).
+#: CONTRACT: expects outer alias ``page`` with columns ``game`` and ``platform``.
 _LISTING_IMAGE_URL = """(
     SELECT d.image_url
     FROM listing d
@@ -382,8 +384,8 @@ _LISTING_IMAGE_URL = """(
         ORDER BY pp.captured_at DESC, pp.id DESC
         LIMIT 1
     )
-    WHERE dg.canonical_title = g.canonical_title
-      AND d.platform = l.platform
+    WHERE dg.canonical_title = page.game
+      AND d.platform = page.platform
       AND d.image_url IS NOT NULL
       AND (d.image_url LIKE 'https://%' OR d.image_url LIKE 'http://%')
     ORDER BY
@@ -428,7 +430,7 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         SELECT g.canonical_title AS game, l.platform,
                MIN({_BEST_RANK}) AS best_rank,
                latest.inr_price AS best_price, {_IN_STOCK} AS best_in_stock,
-               {_DISPLAY_TITLE} AS title, {_IMAGE_URL} AS image_url,
+               {_DISPLAY_TITLE} AS title,
                l.url AS best_url, l.region AS best_region,
                l.condition AS best_condition, s.name AS best_store,
                l.store_id AS best_store_id,
@@ -466,16 +468,19 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         FROM price_point pp
         JOIN listing x ON x.id = pp.listing_id
         JOIN game xg ON xg.id = x.game_id
-        WHERE xg.canonical_title = sub.game AND x.platform = sub.platform {" ".join(narrow)}
+        WHERE xg.canonical_title = page.game AND x.platform = page.platform {" ".join(narrow)}
     """
     history_params = narrow_params * 2
     rows = _rows(
         conn.execute(
-            f"SELECT sub.*, (SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
+            f"SELECT page.*, {_IMAGE_URL} AS image_url, "
+            f"(SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
             f"(SELECT COUNT(DISTINCT pp.run_id) {history}) AS runs_seen "
-            f"FROM ({grouped}) AS sub "
-            f"ORDER BY {in_stock_first}{column} {query.sort_direction()}, game ASC, platform ASC "
-            "LIMIT ? OFFSET ?",
+            f"FROM ("
+            f"    SELECT sub.* FROM ({grouped}) AS sub "
+            f"    ORDER BY {in_stock_first}{column} {query.sort_direction()}, game ASC, platform ASC "
+            f"    LIMIT ? OFFSET ?"
+            f") AS page",
             [*history_params, *params, query.safe_limit(), query.safe_offset()],
         )
     )

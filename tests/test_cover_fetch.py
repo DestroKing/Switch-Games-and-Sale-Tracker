@@ -278,6 +278,42 @@ class TestSmartCoverLookup:
         assert cover_fetch._lookup_in_index("hades mystery spin off", index) is None
         assert cover_fetch._lookup_in_index("short ab extra", index) is None
 
+    def test_prefix_fallback_does_not_strip_sequel_tokens(self) -> None:
+        index = {
+            "metroid prime": "https://titledb.example/mp1.jpg",
+            "xenoblade chronicles": "https://titledb.example/xc1.jpg",
+        }
+        assert cover_fetch._lookup_in_index("metroid prime 4 beyond", index) is None
+        assert cover_fetch._lookup_in_index("metroid prime iv beyond", index) is None
+        assert cover_fetch._lookup_in_index("xenoblade chronicles 3 special", index) is None
+
+    def test_switch2_games_skip_titledb_and_use_og_fallback(self, tmp_path: Path) -> None:
+        conn = _setup_db(tmp_path)
+        _add_listing(
+            conn,
+            1,
+            "nistore",
+            "Metroid Prime 4",
+            "https://nistore.in/mp4-sw2",
+            platform="SWITCH2",
+        )
+        matcher.rematch(conn)
+
+        index = {matcher.match_key("Metroid Prime 4"): "https://titledb.example/switch1-cover.jpg"}
+        og_calls: list[str] = []
+
+        async def fake_og(url: str) -> str | None:
+            og_calls.append(url)
+            return "https://nistore.in/og/mp4-sw2.jpg"
+
+        stats = asyncio.run(cover_fetch.enrich_missing_covers(conn, index, og_fetcher=fake_og))
+        assert stats.matched_titledb == 0
+        assert stats.matched_og == 1
+        assert og_calls == ["https://nistore.in/mp4-sw2"]
+        row = conn.execute("SELECT cover_url FROM game WHERE platform = 'SWITCH2'").fetchone()
+        assert row["cover_url"] == "https://nistore.in/og/mp4-sw2.jpg"
+        conn.close()
+
     def test_default_max_og_fetches_is_150(self) -> None:
         import inspect
 
@@ -310,3 +346,40 @@ class TestSchemaMigration:
         row = conn.execute("SELECT canonical_title, cover_url FROM game").fetchone()
         assert (row["canonical_title"], row["cover_url"]) == ("hades", None)
         conn.close()
+
+
+class TestOgFetchHardening:
+    def test_is_safe_public_url_rejects_private_loopback_and_link_local(self) -> None:
+        assert cover_fetch._is_safe_public_url("http://127.0.0.1/admin") is False
+        assert cover_fetch._is_safe_public_url("http://169.254.169.254/latest/meta-data/") is False
+        assert cover_fetch._is_safe_public_url("http://10.0.0.1/internal") is False
+        assert cover_fetch._is_safe_public_url("http://[::1]/local") is False
+        assert cover_fetch._is_safe_public_url("file:///etc/passwd") is False
+        assert cover_fetch._is_safe_public_url("https://93.184.216.34/game") is True
+
+    def test_fetch_og_ignores_non_html_and_unsafe_redirects(self) -> None:
+        def transport(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/binary":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "application/octet-stream"},
+                    content=b'<meta property="og:image" content="https://cdn.example/a.jpg">',
+                )
+            if request.url.path == "/redirect-loopback":
+                return httpx.Response(302, headers={"location": "http://127.0.0.1/secret"})
+            if request.url.path == "/ok":
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "text/html; charset=utf-8"},
+                    text='<html><head><meta property="og:image" content="https://cdn.example/ok.jpg"></head></html>',
+                )
+            return httpx.Response(404)
+
+        async def _run() -> tuple[str | None, str | None, str | None]:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+                non_html = await cover_fetch._fetch_og(client, "https://93.184.216.34/binary")
+                bad_redir = await cover_fetch._fetch_og(client, "https://93.184.216.34/redirect-loopback")
+                good = await cover_fetch._fetch_og(client, "https://93.184.216.34/ok")
+                return non_html, bad_redir, good
+
+        assert asyncio.run(_run()) == (None, None, "https://cdn.example/ok.jpg")

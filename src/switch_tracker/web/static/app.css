@@ -480,6 +480,7 @@ input[type="checkbox"] {
   display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center;
   margin-bottom: var(--s3);
 }
+.mobile-sort { display: none; }
 .toolbar input[type="search"] { flex: 1 1 260px; min-width: 200px; }
 /* The "/" affordance. A hint, not a control -- pointer-events stay off so it
    never intercepts a click aimed at the field behind it. */
@@ -1019,6 +1020,7 @@ dialog.game-drawer::backdrop {
   #list > .tablewrap > table > tbody > tr.is-deal td:first-child { box-shadow: none; }
 
   dialog.game-drawer { width: 100vw; border-left: 0; }
+  .mobile-sort { display: inline-block; font-size: var(--t-sm); max-width: 100%; }
 }
 @media (max-width: 560px) {
   .strip { grid-template-columns: 1fr; }

@@ -27,7 +27,7 @@ def data_version(conn: sqlite3.Connection) -> str:
     """Fast O(1) version token for the current database state.
 
     Changes whenever a run starts/finishes, a price point or listing is added,
-    a store's enabled flag is toggled, or the UTC date rolls over (affecting
+    a store's enabled flag is toggled, or the UTC hour rolls over (affecting
     ``STALE_AFTER_DAYS`` freshness).
     """
     with deps.db_lock:
@@ -44,10 +44,10 @@ def data_version(conn: sqlite3.Connection) -> str:
                 ) AS enabled_stores
             """
         ).fetchone()
-    today_utc = datetime.now(UTC).strftime("%Y-%m-%d")
+    hour_utc = datetime.now(UTC).strftime("%Y-%m-%dT%H")
     raw = (
         f"{row['max_run_id']}|{row['last_finished']}|{row['max_pp_id']}|"
-        f"{row['max_listing_id']}|{row['enabled_stores']}|{today_utc}"
+        f"{row['max_listing_id']}|{row['enabled_stores']}|{hour_utc}"
     )
     return hashlib.blake2b(raw.encode("utf-8"), digest_size=8).hexdigest()
 

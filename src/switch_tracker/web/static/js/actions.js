@@ -231,6 +231,7 @@ export function initActions({ onRunComplete }) {
     collectSelected.addEventListener("click", async () => {
       const ids = [...document.querySelectorAll(".js-store:checked")].map((b) => b.value);
       if (!ids.length) return;
+      setButtonsDisabled(true);
       try {
         const result = await api(
           `/actions/collect?only=${encodeURIComponent(ids.join(","))}`,
@@ -238,9 +239,18 @@ export function initActions({ onRunComplete }) {
         );
         consoleBox.innerHTML = "";
         log(`Collecting ${ids.length} store(s): ${ids.join(", ")}`);
-        if (result && result.run_id) follow(result.run_id, 0, result.kind || "collect");
+        if (result && result.run_id) {
+          follow(result.run_id, 0, result.kind || "collect");
+        } else {
+          setButtonsDisabled(false);
+        }
       } catch (err) {
+        progressPanel.hidden = false;
+        setProgressTitle("collect", "Collection");
+        setRunState("failed", "Failed");
+        $("progressNow").innerHTML = `<span class="store">${esc(err.message)}</span>`;
         log(String(err.message), "failed");
+        setButtonsDisabled(false);
       }
     });
   }

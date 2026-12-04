@@ -705,6 +705,12 @@ class TestAssetCacheBusting:
 
         assert resources.asset_version() not in ("", "0", "1")
 
+    def test_static_assets_return_no_cache_for_etag_revalidation(self, client: TestClient) -> None:
+        for path in ("/static/app.css", "/static/js/main.js"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.headers.get("cache-control") == "no-cache"
+
 
 class TestListingFilterEncoding:
     """?store=a,b reaches the query as a two-tuple.
@@ -890,10 +896,14 @@ class TestHttpCachingAndCompression:
         assert "run_finished" in body
 
     def test_concurrent_reads_do_not_race_on_shared_connection(self, client: TestClient) -> None:
-        """Concurrent /api/games and /api/facets requests must serialize on deps.db_lock."""
+        """Concurrent /api/watchlist, /api/games, and /api/facets requests serialize on deps.db_lock."""
         from concurrent.futures import ThreadPoolExecutor
 
+        put = client.put("/api/watchlist", json={"game": "hades", "platform": "SWITCH", "target": 2500})
+        assert put.status_code == 200
+
         paths = [
+            "/api/watchlist",
             "/api/games?shops=INDIA",
             "/api/facets?shops=INDIA",
             "/api/summary",
@@ -962,5 +972,9 @@ class TestGameHistoryEndpoint:
         games_resp = client.get("/api/games", params={"game": "metroid dread", "platform": "SWITCH"})
         [game] = games_resp.json()["rows"]
         assert game["image_url"] == "https://cdn.example/metroid.jpg"
+
+        listings_resp = client.get("/api/listings", params={"game": "metroid dread", "platform": "SWITCH"})
+        listing_images = {row["id"]: row["image_url"] for row in listings_resp.json()["rows"]}
+        assert listing_images == {1: "https://cdn.example/metroid.jpg", 2: None}
 
         assert client.get("/api/game-history", params={"game": "unknown"}).json() == []
