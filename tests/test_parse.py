@@ -511,6 +511,41 @@ class TestNormaliseTitle:
     def test_collapses_whitespace_and_punctuation(self) -> None:
         assert normalise_title("  Metroid   Dread!!  ") == "metroid dread"
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("Nintendo Switch Sports (JPIM) (English) - Switch", "sports"),
+            ("Nintendo Switch Sports (Game Only)", "sports"),
+            (
+                "The Legend of Zelda: Tears of the Kingdom - Switch 2 (Preowned / Multilingual)",
+                "the legend of zelda tears of the kingdom",
+            ),
+            ("Super Robot Wars Y (ASIM) (Multi-Language) - Switch", "super robot wars y"),
+            ("Dread Delusion - Nintendo Switch 2 (PRE-ORDER) (Free Shipping)", "dread delusion"),
+            ("Dread Delusion - Switch 2 PREORDER - ESTIMATED SHIP DATE MAR 31 2027", "dread delusion"),
+            (
+                "No More Heroes 2: Desperate Struggle (LRG #100) - Nintendo Switch",
+                "no more heroes 2 desperate struggle",
+            ),
+            ("The Bunker (Limited Run Games) - Switch", "the bunker"),
+            ("Pokemon Legends Arceus Nintendo Switch (2022)", "pokemon legends arceus"),
+            ("Minecraft Switch Editon - Nintendo Switch", "minecraft"),
+            ("Celeste (Switch/Lite/OLED Compatible)", "celeste"),
+            ("Celeste (for Switch, VR Compatible)", "celeste"),
+            ("Celeste [Asia Import : Plays in English]", "celeste"),
+            ("Celeste (Shipping within 7 Days)", "celeste"),
+        ],
+    )
+    def test_strips_store_tags_shipping_boutique_and_release_years(self, raw: str, expected: str) -> None:
+        assert normalise_title(raw) == expected
+
+    def test_preserves_meaningful_years_partial_cartridges_and_editions(self) -> None:
+        assert normalise_title("Just Dance 2023 Edition - Nintendo Switch") == "just dance 2023"
+        assert "only" in normalise_title("Borderlands (Includes only Borderlands 1 Full Game)")
+        assert "deluxe" in normalise_title("Mario Kart 8 [Deluxe Edition]")
+        assert "deluxe" in normalise_title("Mario Kart 8 (Deluxe Edition, Switch/Lite/OLED Compatible)")
+        assert "vr" in normalise_title("Nintendo Labo (VR)")
+
 
 class TestPriceLooksWrong:
     @pytest.mark.parametrize("inr", [0.0, 99.0, 298.0, 12_001.0, 99_999.0])

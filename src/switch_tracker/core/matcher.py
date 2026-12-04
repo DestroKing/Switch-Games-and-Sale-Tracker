@@ -138,14 +138,62 @@ _CONFIRMED_PREFIXES = sorted(
             "pqube", "deep silver", "plaion", "focus entertainment", "nacon", "bigben", "numskull",
             "limited run", "team17", "devolver digital", "astragon", "maximum entertainment",
             "secret mode", "blizzard", "just",  # "Just For Games 30 In 1 ...", "for" a stopword
+            "ea sports", "mdm meridiem", "aksys", "planet entertainment", "rebellion",
         )
     ),
     key=len,
     reverse=True,
 )  # fmt: skip
 
+#: Unambiguous lexical & multi-char Roman numeral canonicalisations.
+#: Single-letter numerals ("i", "v", "x") are deliberately excluded here because
+#: they appear as real title letters ("Xenoblade Chronicles X", "Pokemon X",
+#: "Sonic X Shadow"). "v"/"x" are folded only when data-confirmed in assign().
+_WORD_ALIASES: dict[str, str] = {
+    "brothers": "bros",
+    "vol": "volume",
+    "pt": "part",
+    "remaster": "remastered",
+    "collector": "collectors",
+    "director": "directors",
+    "ii": "2",
+    "iii": "3",
+    "iv": "4",
+    "vi": "6",
+    "vii": "7",
+    "viii": "8",
+    "ix": "9",
+    "xi": "11",
+    "xii": "12",
+}
+_CONFIRMED_ROMAN: dict[str, str] = {"v": "5", "x": "10"}
+_BOUNDARY_TOKENS = frozenset({"i", "v", "x"})
+
 #: Straight, curly (U+2019, which shops paste from Word) and backtick.
 _APOSTROPHES = str.maketrans("", "", "'\u2019`")
+#: Unicode dashes, multiplication signs, and bullets that act as word separators
+#: ("Kingdom Hearts [I-III]"). Without mapping them to spaces before NFKD/ASCII
+#: folding, they vanish and glue adjacent tokens together ("iiii").
+_UNICODE_SEPARATORS = str.maketrans(
+    {ch: " " for ch in "\u2012\u2013\u2014\u2015\u2212\u00d7\u00b7\u2022\uff5e~"}
+)
+
+#: Non-pipe SEO tails appended right after an explicit "Nintendo Switch [2]"
+#: marker (hgworld, nistore, flipkart). Requires explicit "Nintendo Switch"
+#: (never bare "Nintendo", which would cut "Nintendo Pokemon: Let's Go, Eevee!"),
+#: a dash/colon separator, and a >= 3-word tail containing marketing copy.
+_CONSOLE_TAIL = re.compile(
+    r"^(?P<head>.+?\bnintendo\s+switch(?:\s*2)?(?:\s*,?\s*lite\s*(?:&|and)\s*oled)?(?:\s+game(?:s|\s*card|\s*cartridge)?)?)"
+    r"\s*[-\u2013\u2014:]\s*(?P<tail>.+)$",
+    re.IGNORECASE,
+)
+_MARKETING_CUES = re.compile(
+    r"\b(best\s+price|fast\s+delivery|adventure|action[-\s]packed|multiplayer|shooter|platformer|"
+    r"gameplay|experience|visuals|graphics|dive\s+into|high[-\s]octane|fast[-\s]paced|"
+    r"open[-\s]world|ink[-\s]splashing|simulation|iconic|thrilling|immersive|controls|"
+    r"next[-\s]generation|co[-\s]?op|family\s+fun|story[-\s]driven|classic\s+jrpg)\b",
+    re.IGNORECASE,
+)
 
 
 def _words(text: str) -> list[str]:
@@ -153,11 +201,86 @@ def _words(text: str) -> list[str]:
     # turned "Pokémon" into "pok mon" and split it from every shop that writes
     # "Pokemon". Apostrophes are removed outright for the same reason --
     # "Luigi's Mansion" must not become "luigi s mansion" beside "Luigis".
-    folded = unicodedata.normalize("NFKD", text.translate(MARKS)).encode("ascii", "ignore").decode()
-    return [w for w in normalise_title(folded.translate(_APOSTROPHES)).split() if w not in _STOPWORDS]
+    separated = text.translate(MARKS).translate(_UNICODE_SEPARATORS)
+    folded = unicodedata.normalize("NFKD", separated).encode("ascii", "ignore").decode()
+    raw = [
+        _WORD_ALIASES.get(w, w)
+        for w in normalise_title(folded.translate(_APOSTROPHES)).split()
+        if w not in _STOPWORDS
+    ]
+    # Short phrase canonicalisations that differ across stores without changing
+    # the product ("code in a box" vs "code in box", "day 1" vs "day one").
+    out: list[str] = []
+    i = 0
+    while i < len(raw):
+        if raw[i : i + 4] == ["code", "in", "a", "box"]:
+            out.extend(("code", "in", "box"))
+            i += 4
+        elif raw[i : i + 2] == ["day", "1"]:
+            out.extend(("day", "one"))
+            i += 2
+        else:
+            out.append(raw[i])
+            i += 1
+    return out
 
 
-def _tail_is_marketing(tail: str) -> bool:
+def _compound_sig(key: str) -> str:
+    """Space-stripped signature for confirmed compound-word matching.
+
+    Keeps boundaries around standalone digits and single-letter Roman numerals
+    so e.g. "dragon quest i 2" can never collide with "dragon quest 3".
+    """
+    parts: list[str] = []
+    for w in key.split():
+        if w.isdigit() or w in _BOUNDARY_TOKENS:
+            parts.append(f"|{w}|")
+        else:
+            parts.append(w)
+    return "".join(parts)
+
+
+_BRACKETED_SPECIAL_EDITION = re.compile(
+    r"[(\[]\s*(?:deluxe|definitive|complete|collector['\u2019]?s?|steelbook|limited|ultimate|gold|goty|"
+    r"special|launch|anniversary|royal)(?:\s+\w+)?\s+edition\s*[)\]]",
+    re.IGNORECASE,
+)
+_EDITION_VARIANT_WORDS = frozenset(
+    {
+        "deluxe", "definitive", "complete", "collector", "collectors", "limited", "special",
+        "gold", "ultimate", "goty", "anniversary", "bundle", "pack", "twin", "steelbook",
+        "launch", "royal", "expansion", "trilogy",
+    }
+)  # fmt: skip
+_PARTIAL_OR_BOX_CODE = re.compile(r"\b(includes?\s+only|code\s+in\s+(?:a\s+)?box)\b", re.IGNORECASE)
+_LEADING_NSW_PREFIX = re.compile(r"^\s*nsw2?\b", re.IGNORECASE)
+
+
+def _has_short_edition_segment(tail: str) -> bool:
+    """True if any pipe segment looks like an actual edition/variant label rather than SEO spam."""
+    for segment in tail.split("|"):
+        words = _words(segment)
+        if not words or len(words) > 3:
+            continue
+        if _EDITION.search(segment) or any(w in _EDITION_VARIANT_WORDS for w in words):
+            return True
+    return False
+
+
+def _tail_is_marketing(tail: str, *, head_has_console: bool = False) -> bool:
+    # When the console already terminated the title before "|", Flipkart and HG
+    # World routinely pack multi-segment / comma-separated SEO blurbs after "|"
+    # containing digits ("3D", "2021", "3 Full Games") or words like "remastered"
+    # and "ultimate". Still keep short edition segments ("Deluxe Edition"),
+    # partial-cart/code-in-a-box notes, and explicit bracketed special editions.
+    if (
+        head_has_console
+        and not _BRACKETED_SPECIAL_EDITION.search(tail)
+        and not _PARTIAL_OR_BOX_CODE.search(tail)
+        and not _has_short_edition_segment(tail)
+        and ("|" in tail or "," in tail or len(_words(tail)) >= 5)
+    ):
+        return True
     for segment in tail.split("|"):
         words = _words(segment)
         if _EDITION.search(segment) and words:  # "Deluxe Edition"; "Standard Edition" keys to nothing
@@ -167,6 +290,33 @@ def _tail_is_marketing(tail: str) -> bool:
     return True
 
 
+def _is_console_tail_pipe(title: str) -> bool:
+    """True for HG World's 'Game Name | SEO blurb | ... | Nintendo Switch Game Cartridge'.
+
+    Requires >= 2 pipes, a pure-console last segment (no game words left after
+    normalisation), and middle segments that are marketing copy with no edition,
+    variant, or partial-cart words.
+    """
+    parts = [p.strip() for p in title.split("|")]
+    if len(parts) < 3:
+        return False
+    last = parts[-1]
+    if platform_of(last) is Platform.UNKNOWN or _words(last):
+        return False
+    middle = " | ".join(parts[1:-1])
+    if (
+        _EDITION.search(middle)
+        or _BRACKETED_SPECIAL_EDITION.search(middle)
+        or _PARTIAL_OR_BOX_CODE.search(middle)
+        or _has_short_edition_segment(middle)
+    ):
+        return False
+    middle_words = _words(middle)
+    if any(w in _EDITION_VARIANT_WORDS for w in middle_words):
+        return False
+    return bool(_MARKETING_CUES.search(middle))
+
+
 def match_key(title: str) -> str:
     """The grouping key for one raw title. Empty means "cannot match"."""
     head, bar, tail = title.partition("|")
@@ -174,9 +324,32 @@ def match_key(title: str) -> str:
     # console ("Neon White Nintendo Switch Games CD | ..."), as Flipkart's do.
     # "Fire Emblem | Engage" has no console before the bar: the tail is the
     # subtitle, and dropping it would merge Engage with Three Houses.
-    words = _words(head) if bar and platform_of(head) is not Platform.UNKNOWN else []
-    if not words or not _tail_is_marketing(tail):
-        words = _words(title)
+    # Play-Asia's leading "NSW™, NSW2™ Keylocker | Turn Based Cyberpunk Action"
+    # puts the console at the START, so "|" is part of the game's real title.
+    head_has_console = (
+        bool(bar) and platform_of(head) is not Platform.UNKNOWN and not _LEADING_NSW_PREFIX.match(head)
+    )
+    words = _words(head) if head_has_console else []
+    if not words or not _tail_is_marketing(tail, head_has_console=head_has_console):
+        if bar and not head_has_console and _is_console_tail_pipe(title):
+            words = _words(head) or _words(title)
+        else:
+            # Guarded non-pipe marketing tail after explicit "Nintendo Switch [2]".
+            m = None if bar else _CONSOLE_TAIL.match(title)
+            tail_text = m.group("tail") if m else ""
+            tail_words = _words(tail_text) if m else []
+            if (
+                m
+                and len(tail_words) >= 3
+                and _MARKETING_CUES.search(tail_text)
+                and not _EDITION.search(tail_text)
+                and not _BRACKETED_SPECIAL_EDITION.search(tail_text)
+                and not _PARTIAL_OR_BOX_CODE.search(tail_text)
+                and not any(w in _EDITION_VARIANT_WORDS for w in tail_words)
+            ):
+                words = _words(m.group("head")) or _words(title)
+            else:
+                words = _words(title)
     for prefix in _PUBLISHER_PREFIXES:
         if tuple(words[: len(prefix)]) == prefix:
             rest = words[len(prefix) :]
@@ -209,13 +382,27 @@ def load_aliases() -> dict[str, str]:
     return {match_key(k): match_key(v) for k, v in loaded.items() if isinstance(v, str) and match_key(v)}
 
 
+_EXPLICIT_SWITCH_MARKER = re.compile(r"\b(?:nintendo\s+switch|switch|nsw)\b", re.IGNORECASE)
+
+
 def platform_from_title(title: str, stored: str) -> str:
     """The platform a collection would store today. The title's console always
     wins at collection time (core/parse.py), so re-reading it here repairs rows
     saved under an older rule, e.g. Play-Asia's "NSW2™" before it was a Switch 2
     marker, with no re-scrape. A title naming no console keeps what was stored,
     because that came from a store hint or category this pass can't see.
+
+    When a pipe-delimited SEO title already names Switch explicitly before the
+    first "|" ("Bravely Default 2 Nintendo Switch | ... | Nintendo Switch 2 ..."),
+    trust the head so Switch 2 keywords stuffed into SEO spam cannot reclassify
+    a Switch 1 game. Bare "Nintendo" in the head ("Nintendo Mario Kart World |Switch 2|")
+    is NOT enough to override an explicit Switch 2 marker in the tail.
     """
+    head, bar, _ = title.partition("|")
+    if bar and _EXPLICIT_SWITCH_MARKER.search(head):
+        head_named = named_platform(head)
+        if head_named is not None:
+            return head_named.value
     named = named_platform(title)
     return named.value if named is not None else stored
 
@@ -247,7 +434,16 @@ def assign(
         for prefix in _CONFIRMED_PREFIXES:
             if tuple(words[: len(prefix)]) == prefix:
                 rest = " ".join(words[len(prefix) :])
-                return rest if (rest, platform) in known else key
+                if (rest, platform) in known:
+                    key = rest
+                    words = key.split()
+                    break
+        # Fold ambiguous single-letter Roman numerals ("v" -> "5", "x" -> "10")
+        # only when the Arabic counterpart already exists on the same platform.
+        if any(w in _CONFIRMED_ROMAN for w in words):
+            arabic = " ".join(_CONFIRMED_ROMAN.get(w, w) for w in words)
+            if (arabic, platform) in known:
+                return arabic
         return key
 
     stripped = {kp: confirmed(*kp) for kp in known}
@@ -264,9 +460,25 @@ def assign(
         for key in keys
     }
 
+    # Confirmed compound-word collapse ("mario kart world" vs "mariokart world",
+    # "pokemon legends z a" vs "pokemon legends za").
+    post_word_uses: Counter[tuple[str, str]] = Counter()
+    for kp, count in uses.items():
+        post_word_uses[(canonical.get(kp, kp[0]), kp[1])] += count
+    by_compound: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for key, platform in set(post_word_uses):
+        by_compound[(platform, _compound_sig(key))].append(key)
+    compound_canonical = {
+        (key, platform): min(keys, key=lambda k: (-post_word_uses[(k, platform)], len(k), k))
+        for (platform, _), keys in by_compound.items()
+        if len(keys) > 1
+        for key in keys
+    }
+
     def final(key: str, platform: str) -> str:
         k = stripped.get((key, platform), key)
-        return canonical.get((k, platform), k)
+        k = canonical.get((k, platform), k)
+        return compound_canonical.get((k, platform), k)
 
     out = {}
     for listing_id, (key, platform) in base.items():
@@ -308,14 +520,23 @@ def rematch(conn: sqlite3.Connection, aliases: Mapping[str, str] | None = None) 
         ):
             moved.setdefault((row["canonical_title"], row["platform"]), set()).add(new_of.get(row["id"]))
         live = {(key, platform) for _, key, platform, _ in keyed}
+        redirects = [
+            (old, platform, next(iter(targets)))
+            for (old, platform), targets in moved.items()
+            if (old, platform) not in live and len(targets) == 1 and None not in targets
+        ]
         conn.executemany(
             "INSERT OR REPLACE INTO game_redirect (old_title, platform, new_title) VALUES (?, ?, ?)",
-            [
-                (old, platform, next(iter(targets)))
-                for (old, platform), targets in moved.items()
-                if (old, platform) not in live and len(targets) == 1 and None not in targets
-            ],
+            redirects,
         )
+        # Preserve any fetched cover_url from a disappearing game row onto the
+        # surviving merged game row(s) before the empty rows are deleted below.
+        old_covers: dict[tuple[str, str], str] = {}
+        for row in conn.execute(
+            "SELECT canonical_title, platform, cover_url FROM game "
+            "WHERE cover_url IS NOT NULL AND TRIM(cover_url) != '' ORDER BY id"
+        ):
+            old_covers.setdefault((row["canonical_title"], row["platform"]), row["cover_url"])
         # A key in use again is its own game: a forwarding address left from an
         # earlier pass would send its watch to some other game's price.
         conn.executemany("DELETE FROM game_redirect WHERE old_title = ? AND platform = ?", live)
@@ -323,6 +544,18 @@ def rematch(conn: sqlite3.Connection, aliases: Mapping[str, str] | None = None) 
             "INSERT OR IGNORE INTO game (canonical_title, platform, region) VALUES (?, ?, ?)",
             {(key, platform, region) for _, key, platform, region in keyed},
         )
+        cover_backfills = [
+            (old_covers[(old, platform)], new, platform)
+            for old, platform, new in redirects
+            if (old, platform) in old_covers
+        ]
+        if cover_backfills:
+            conn.executemany(
+                "UPDATE game SET cover_url = ? "
+                "WHERE canonical_title = ? AND platform = ? "
+                "  AND (cover_url IS NULL OR TRIM(cover_url) = '')",
+                cover_backfills,
+            )
         ids = {
             (r["canonical_title"], r["platform"], r["region"]): r["id"]
             for r in conn.execute("SELECT id, canonical_title, platform, region FROM game")

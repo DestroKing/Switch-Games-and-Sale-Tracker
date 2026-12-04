@@ -258,7 +258,7 @@ class TestOffersWithNoRupeePrice:
         matcher.rematch(unpriced)
         for direction in ("asc", "desc"):
             rows = queries.games(unpriced, queries.ListingQuery(sort="price", direction=direction))["rows"]
-            assert rows[-1]["game"] == "hades ii", direction
+            assert rows[-1]["game"] == "hades 2", direction
         [status] = queries.watch_status(unpriced, [{"game": "hades ii", "platform": "SWITCH", "target": 9e9}])
         assert status["hit"] is False
 

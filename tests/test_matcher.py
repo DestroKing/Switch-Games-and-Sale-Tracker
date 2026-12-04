@@ -447,3 +447,156 @@ class TestAliasesFile:
             assert matcher.load_aliases() == {}
         finally:
             paths.data_dir.cache_clear()
+
+
+class TestImprovedMatching:
+    def test_unicode_dashes_do_not_glue_adjacent_tokens(self) -> None:
+        assert match_key("Kingdom Hearts Collection [I\u2013III]") == match_key(
+            "Kingdom Hearts Collection I-III"
+        )
+
+    def test_console_terminated_pipe_seo_spam_is_stripped_without_dropping_editions(self) -> None:
+        assert match_key(
+            "Super Mario 3D World + Bowser's Fury Nintendo Switch Games | "
+            "Adventure Nintendo Games Cd | Best Value (2021)"
+        ) == match_key("SUPER MARIO 3D WORLD + BOWSER'S FURY")
+        # Play-Asia's leading NSW prefix does not terminate the title before "|".
+        assert "collectors" in match_key(
+            "NSW™, NSW2™ Keylocker | Turn Based Cyberpunk Action [Collector's Edition] (Europe)"
+        )
+        # Bracketed special editions in a Flipkart tail stay distinct.
+        assert "deluxe" in match_key(
+            "The Legend of Heroes Trails beyond the Horizon Nintendo Switch Games CD | "
+            "Story-Rich JRPG Adventure | Gameplay (Deluxe Edition)"
+        )
+        # Unbracketed short edition segments and partial-cart notes stay distinct too.
+        assert "deluxe" in match_key(
+            "Shinobi: Art of Vengeance - Nintendo Switch 2 | Deluxe Edition | Physical Cartridge"
+        )
+        assert "only" in match_key("Borderlands Nintendo Switch | Includes only Borderlands 1 Full Game")
+
+    def test_console_at_end_pipe_seo_and_head_platform_precedence(self, conn) -> None:
+        assert match_key(
+            "Bravely Default 2 | Turn-Based Fantasy JRPG | Strategic Combat System | "
+            "Best Price | Nintendo Switch Game Cartridge"
+        ) == match_key("Bravely Default II - Nintendo Switch")
+        # Keep genuine edition segments even when the console sits at the end.
+        assert "deluxe" in match_key("Shinobi | Deluxe Edition | Nintendo Switch 2")
+        # Flipkart Switch 1 title with "Nintendo Switch 2" stuffed into SEO tail stays SWITCH.
+        add(
+            conn,
+            1,
+            "a",
+            "Bravely Default 2 Nintendo Switch | Premium Nintendo Switch 2 Bravely Default JRPG | Best Games",
+            platform="SWITCH2",
+        )
+        add(conn, 2, "b", "Bravely Default II - Nintendo Switch", platform="SWITCH")
+        matcher.rematch(conn)
+        assert game_of(conn, 1) == game_of(conn, 2)
+        plat = conn.execute("SELECT platform FROM listing WHERE id = 1").fetchone()[0]
+        assert plat == "SWITCH"
+        # Bare "Nintendo" before "|" must NOT override an explicit Switch 2 tail.
+        assert matcher.platform_from_title("Nintendo Mario Kart World |Switch 2|", "SWITCH2") == "SWITCH2"
+
+    def test_guarded_non_pipe_marketing_tail_after_console(self) -> None:
+        assert match_key(
+            "Splatoon 3 for Nintendo Switch, Lite & OLED \u2013 Ink-Splashing Multiplayer Shooter Game"
+        ) == match_key("Splatoon 3 (Nintendo Switch)")
+        # Never cut bare "Nintendo" titles or edition/pack tails.
+        assert match_key("Nintendo Pokemon: Let's Go, Eevee! (Nintendo Switch)") != match_key(
+            "Nintendo Pokemon: Let's Go, Pikachu! (Nintendo Switch)"
+        )
+        assert "deluxe" in match_key("Zelda Breath of the Wild Nintendo Switch - Deluxe Adventure Pack")
+
+    def test_en_dash_preorder_ship_date_stripped_in_match_key(self) -> None:
+        assert match_key(
+            "Dread Delusion \u2013 Switch 2 PREORDER \u2013 ESTIMATED SHIP DATE MAR 31 2027"
+        ) == match_key("NSW2™ Dread Delusion (US)")
+
+    def test_lexical_and_roman_numeral_canonicalisation(self) -> None:
+        assert match_key("Assassin's Creed III Remastered (Nintendo Switch)") == match_key(
+            "ASSASSINS CREED 3 REMASTERED"
+        )
+        assert match_key("New Super Mario Brothers U Deluxe - Switch") == match_key(
+            "New Super Mario Bros. U Deluxe"
+        )
+        assert match_key("30-in-1 Game Collection: Volume 1") == match_key("30-in-1 Game Collection: Vol 1")
+        assert match_key("Game Code in a Box") == match_key("Game Code in Box")
+        assert match_key("Persona Day 1 Edition") == match_key("Persona Day One Edition")
+
+    def test_confirmed_single_letter_roman_and_compound_collapses(self, conn) -> None:
+        add(conn, 1, "a", "Persona 5 Royal")
+        add(conn, 2, "b", "Persona V Royal")
+        add(conn, 3, "a", "Xenoblade Chronicles X")
+        add(conn, 4, "a", "Mario Kart World", platform="SWITCH2")
+        add(conn, 5, "b", "Mariokart World", platform="SWITCH2")
+        add(conn, 6, "a", "Pokemon Legends: Z-A")
+        add(conn, 7, "b", "Pokemon Legends: ZA")
+        add(conn, 8, "a", "Dragon Quest I & II HD-2D Remake")
+        add(conn, 9, "b", "Dragon Quest III HD-2D Remake")
+        matcher.rematch(conn)
+
+        assert game_of(conn, 1) == game_of(conn, 2)
+        assert game_of(conn, 4) == game_of(conn, 5)
+        assert game_of(conn, 6) == game_of(conn, 7)
+        assert game_of(conn, 8) != game_of(conn, 9)
+        keys = {r["canonical_title"] for r in conn.execute("SELECT canonical_title FROM game")}
+        assert "xenoblade chronicles x" in keys
+
+    def test_rematch_preserves_cover_url_from_merged_game_row(self, conn) -> None:
+        add(conn, 1, "a", "Mario Kart World", platform="SWITCH2")
+        add(conn, 2, "b", "Mariokart World", platform="SWITCH2")
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, cover_url) "
+            "VALUES ('mario kart world', 'SWITCH2', 'IN', NULL)"
+        )
+        gid1 = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, cover_url) "
+            "VALUES ('mariokart world', 'SWITCH2', 'IN', 'https://img.example/mkw.jpg')"
+        )
+        gid2 = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute("UPDATE listing SET game_id = ? WHERE id = 1", (gid1,))
+        conn.execute("UPDATE listing SET game_id = ? WHERE id = 2", (gid2,))
+
+        matcher.rematch(conn)
+
+        assert game_of(conn, 1) == game_of(conn, 2)
+        cover = conn.execute("SELECT cover_url FROM game WHERE id = ?", (game_of(conn, 1),)).fetchone()[0]
+        assert cover == "https://img.example/mkw.jpg"
+
+    def test_rematch_does_not_overwrite_existing_cover_url_and_fills_whitespace_across_regions(
+        self, conn
+    ) -> None:
+        add(conn, 1, "a", "Mario Kart World", platform="SWITCH2", region="IN")
+        add(conn, 3, "a", "Mario Kart World", platform="SWITCH2", region="IN")
+        add(conn, 2, "b", "Mariokart World", platform="SWITCH2", region="JP")
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, cover_url) "
+            "VALUES ('mario kart world', 'SWITCH2', 'IN', 'https://img.example/existing.jpg')"
+        )
+        gid1 = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, cover_url) "
+            "VALUES ('mariokart world', 'SWITCH2', 'JP', 'https://img.example/old.jpg')"
+        )
+        gid2 = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.execute(
+            "INSERT INTO game (canonical_title, platform, region, cover_url) "
+            "VALUES ('mario kart world', 'SWITCH2', 'JP', '   ')"
+        )
+        conn.execute("UPDATE listing SET game_id = ? WHERE id IN (1, 3)", (gid1,))
+        conn.execute("UPDATE listing SET game_id = ? WHERE id = 2", (gid2,))
+
+        matcher.rematch(conn)
+
+        covers = {
+            r["region"]: r["cover_url"]
+            for r in conn.execute(
+                "SELECT region, cover_url FROM game WHERE canonical_title = 'mario kart world'"
+            )
+        }
+        assert covers == {
+            "IN": "https://img.example/existing.jpg",
+            "JP": "https://img.example/old.jpg",
+        }
