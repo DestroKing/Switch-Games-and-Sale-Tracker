@@ -471,3 +471,42 @@ class TestListingImageBackfill:
         row = conn.execute("SELECT sku, image_url FROM listing").fetchone()
         assert row["sku"] == "new-sku"
         assert row["image_url"] == "https://cdn.example/zelda-v2.jpg"
+
+
+class TestStoreExclusion:
+    """TRACKER_SKIP_STORES skips stores during default runs while keeping store.enabled = 1."""
+
+    def test_select_stores_excludes_skipped_stores_when_only_is_empty(self) -> None:
+        stores = [
+            store("s1"),
+            store("playasia", AdapterKind.BROWSER),
+            store("amazon_in", AdapterKind.BROWSER),
+        ]
+        selected = select_stores(stores, only=(), exclude=("playasia", "amazon_in"))
+        assert [s.id for s in selected] == ["s1"]
+
+    def test_explicit_only_overrides_exclude(self) -> None:
+        stores = [store("s1"), store("playasia", AdapterKind.BROWSER)]
+        selected = select_stores(stores, only=("playasia",), exclude=("playasia",))
+        assert [s.id for s in selected] == ["playasia"]
+
+    def test_needs_browser_respects_exclude(self) -> None:
+        from switch_tracker.services.collect_worker import needs_browser
+
+        stores = [store("s1"), store("playasia", AdapterKind.BROWSER)]
+        assert needs_browser(stores, only=(), exclude=("playasia",)) is False
+        assert needs_browser(stores, only=("playasia",), exclude=("playasia",)) is True
+
+    async def test_excluded_stores_remain_enabled_in_store_table_and_do_not_run(self, conn) -> None:
+        stores = [store("s1"), store("playasia", AdapterKind.SHOPIFY)]
+        adapters = {AdapterKind.SHOPIFY: FakeAdapter(AdapterKind.SHOPIFY, Ok((listing("A"),)))}
+        await service(conn, adapters).run(stores, exclude=("playasia",))
+
+        ran = [r["store_id"] for r in conn.execute("SELECT store_id FROM run_store").fetchall()]
+        assert ran == ["s1"]
+        enabled_row = conn.execute("SELECT enabled FROM store WHERE id = 'playasia'").fetchone()
+        assert enabled_row["enabled"] == 1
+        warning = conn.execute(
+            "SELECT detail FROM run_event WHERE kind = 'warning' AND detail LIKE '%playasia%'"
+        ).fetchone()
+        assert warning is not None

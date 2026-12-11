@@ -10,10 +10,26 @@ import json
 import os
 from dataclasses import dataclass
 
-from switch_tracker import paths
+from switch_tracker import paths, selection
 
 _FILE = "settings.json"
 _CLOUD_VARS = ("TRACKER_PUBLIC_HOST", "TRACKER_ADMIN_TOKEN")
+
+
+def skip_stores() -> tuple[str, ...]:
+    """Store ids excluded from default/scheduled collection runs on this host.
+
+    Set ``TRACKER_SKIP_STORES=playasia,amazon_in`` on a cloud VM when those
+    stores are collected elsewhere and pushed via ``ingest-snapshot``. Keeping
+    them ``enabled = 1`` in the database preserves dashboard visibility while
+    skipping local scraping.
+    """
+    return selection.parse_ids(os.environ.get("TRACKER_SKIP_STORES", ""))
+
+
+def ingest_allow_stores() -> tuple[str, ...]:
+    """Default store allowlist for ``ingest-snapshot`` when ``--allow-stores`` is omitted."""
+    return selection.parse_ids(os.environ.get("TRACKER_INGEST_STORES", ""))
 
 
 def mode() -> str:

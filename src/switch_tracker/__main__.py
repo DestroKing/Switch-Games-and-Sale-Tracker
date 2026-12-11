@@ -83,7 +83,17 @@ def _parse(argv: list[str]) -> argparse.Namespace:
         "command",
         nargs="?",
         default="serve",
-        choices=["serve", *WORKERS, "spike", "match", "collect-now", "schedule"],
+        choices=[
+            "serve",
+            *WORKERS,
+            "spike",
+            "match",
+            "collect-now",
+            "schedule",
+            "export-snapshot",
+            "ingest-snapshot",
+            "sync-push",
+        ],
     )
     parser.add_argument("--at", default=None, help="for 'schedule': daily time, HH:MM (24h)")
     parser.add_argument("--off", action="store_true", help="for 'schedule': remove the daily collection")
@@ -98,8 +108,57 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--only",
         default="",
-        help="for 'collect': comma-separated store ids to collect instead of every enabled "
-        "store. Naming a store overrides its enabled flag.",
+        help="for 'collect' / 'export-snapshot' / 'sync-push': comma-separated store ids. "
+        "Naming a store overrides its enabled flag and skip list.",
+    )
+    parser.add_argument("--output", default="-", help="for 'export-snapshot': output file or '-' for stdout")
+    parser.add_argument("--gzip", action="store_true", help="for 'export-snapshot': gzip-compress output")
+    parser.add_argument("--input", default="-", help="for 'ingest-snapshot': input file or '-' for stdin")
+    parser.add_argument(
+        "--allow-stores",
+        default="",
+        help="for 'ingest-snapshot': comma-separated store ids permitted in the snapshot "
+        "(falls back to TRACKER_INGEST_STORES)",
+    )
+    parser.add_argument(
+        "--max-age-hours",
+        type=float,
+        default=24.0,
+        help="for 'ingest-snapshot': reject snapshots older than this many hours (default: 24)",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="for 'ingest-snapshot': bypass the --max-age-hours freshness check",
+    )
+    parser.add_argument(
+        "--ssh-target",
+        default="",
+        help="for 'sync-push': SSH destination (e.g. 'ubuntu@oracle-vm' or an ~/.ssh/config alias)",
+    )
+    parser.add_argument(
+        "--remote-cmd",
+        default="",
+        help="for 'sync-push': remote command to run over SSH (leave blank when using a forced command "
+        "in authorized_keys, or override the remote switch-tracker path)",
+    )
+    parser.add_argument("--ssh-identity", default=None, help="for 'sync-push': optional SSH private key path")
+    parser.add_argument(
+        "--skip-collect",
+        action="store_true",
+        help="for 'sync-push': export and push the latest local run without scraping again",
+    )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=5,
+        help="for 'sync-push': retry count when the remote VM is busy (exit 75)",
+    )
+    parser.add_argument(
+        "--retry-delay",
+        type=float,
+        default=60.0,
+        help="for 'sync-push': seconds to wait between busy retries (default: 60)",
     )
     parser.add_argument("--no-collect", action="store_true", help="serve without collecting first")
     return parser.parse_args(argv)
@@ -154,6 +213,33 @@ def _dispatch(args: argparse.Namespace) -> int:
         if args.command == "collect-now":
             return schedule.collect_now(slot=args.slot)
         return schedule.unregister() if args.off else schedule.register(args.at)
+
+    if args.command in ("export-snapshot", "ingest-snapshot", "sync-push"):
+        from switch_tracker.services import sync_cli
+
+        if args.command == "export-snapshot":
+            return sync_cli.run_export(
+                only=args.only,
+                output=args.output,
+                compress=args.gzip,
+                run_id=args.run_id,
+            )
+        if args.command == "ingest-snapshot":
+            return sync_cli.run_ingest(
+                input_path=args.input,
+                allow_stores_raw=args.allow_stores,
+                max_age_hours=args.max_age_hours,
+                force=args.force,
+            )
+        return sync_cli.run_sync_push(
+            only=args.only,
+            ssh_target=args.ssh_target,
+            remote_cmd=args.remote_cmd,
+            skip_collect=args.skip_collect,
+            retries=args.retries,
+            retry_delay_s=args.retry_delay,
+            ssh_identity=args.ssh_identity,
+        )
 
     if args.command == "serve":
         from switch_tracker.web.app import serve

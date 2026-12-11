@@ -11,23 +11,29 @@ import asyncio
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from switch_tracker.adapters.base import Adapter
 from switch_tracker.core import db, matcher
 from switch_tracker.core.concurrency import bounded_gather
 from switch_tracker.core.db import now_iso
 from switch_tracker.core.models import AdapterKind, Failed, Ok, Partial, RawListing, StoreConfig
+from switch_tracker.core.persist import (
+    is_web_url as _is_web_url,
+)
+from switch_tracker.core.persist import (
+    persist_listings,
+    record_store_run,
+    sync_store_table,
+)
 from switch_tracker.events.writer import EventWriter
 from switch_tracker.fx.rates import FxService
 
 
-def _is_web_url(url: str) -> bool:
-    """Only an http(s) link may become an href on the dashboard (see _persist)."""
-    return urlsplit(url).scheme.lower() in ("http", "https")
-
-
-def select_stores(stores: Sequence[StoreConfig], only: tuple[str, ...]) -> list[StoreConfig]:
+def select_stores(
+    stores: Sequence[StoreConfig],
+    only: tuple[str, ...],
+    exclude: tuple[str, ...] = (),
+) -> list[StoreConfig]:
     """Which stores are in scope for a run.
 
     ONE definition, deliberately module-level rather than a method. The worker
@@ -37,11 +43,11 @@ def select_stores(stores: Sequence[StoreConfig], only: tuple[str, ...]) -> list[
     silent shape: the gate says "no browser store" while the work list contains
     one, so the store records "no adapter" and collects nothing.
 
-    ``only`` empty  -> every ENABLED store; exactly the behaviour that existed
-                       before selection was a concept.
-    ``only`` given  -> exactly those ids, and ``enabled`` is NOT consulted.
-                       Naming a store is the intent; the store you most want to
-                       run in isolation is often one probe has just disabled.
+    ``only`` empty  -> every ENABLED store not listed in ``exclude``.
+    ``only`` given  -> exactly those ids; ``enabled`` and ``exclude`` are NOT
+                       consulted. Naming a store is the intent; the store you
+                       most want to run in isolation is often one probe has
+                       just disabled or one normally skipped on this host.
 
     Input order is preserved in both branches. bounded_gather starts tasks in
     list order against a bounded pool, and Play-Asia ships first in the browser
@@ -49,7 +55,8 @@ def select_stores(stores: Sequence[StoreConfig], only: tuple[str, ...]) -> list[
     order instead would quietly undo that.
     """
     if not only:
-        return [s for s in stores if s.enabled]
+        excluded = set(exclude)
+        return [s for s in stores if s.enabled and s.id not in excluded]
     wanted = set(only)
     return [s for s in stores if s.id in wanted]
 
@@ -113,19 +120,20 @@ class CollectService:
         run_id: int | None = None,
         *,
         only: tuple[str, ...] = (),
+        exclude: tuple[str, ...] = (),
     ) -> int:
-        """Collect ``stores``, narrowed by ``only``.
+        """Collect ``stores``, narrowed by ``only`` or filtered by ``exclude``.
 
-        ``only`` is keyword-only: every existing caller passes ``stores``
-        positionally, and a third positional would read as ``run_id`` at a
-        glance.
+        ``only`` and ``exclude`` are keyword-only: every existing caller passes
+        ``stores`` positionally, and a third positional would read as ``run_id``
+        at a glance.
 
         ``stores`` stays the FULL list even when a selection is given --
         _sync_store_table projects every store's enabled flag into the store
         table, so pre-filtering here would stop disabled stores being synced.
         Scope is an input to this method, not a filter applied before it.
         """
-        active = select_stores(stores, only)
+        active = select_stores(stores, only, exclude)
         self._sync_store_table(stores)
 
         if run_id is None:
@@ -144,6 +152,11 @@ class CollectService:
             if missing:
                 detail += f" (unknown, skipped: {', '.join(missing)})"
             events.warning(detail)
+        elif exclude:
+            excluded_set = set(exclude)
+            skipped = [s.id for s in stores if s.enabled and s.id in excluded_set]
+            if skipped:
+                events.warning(f"Skipping configured stores: {', '.join(skipped)}")
 
         # Refresh rates BEFORE anything else, so every price in this run
         # converts at one rate rather than drifting mid-run.
@@ -261,136 +274,12 @@ class CollectService:
 
     def _sync_store_table(self, stores: Sequence[StoreConfig]) -> None:
         """Config is the source of truth; the table is a projection of it."""
-        self._conn.executemany(
-            "INSERT INTO store (id, name, base_url, kind, currency, tier, enabled) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET name=excluded.name, base_url=excluded.base_url, "
-            "kind=excluded.kind, currency=excluded.currency, tier=excluded.tier, "
-            "enabled=excluded.enabled",
-            [
-                (s.id, s.name, s.base_url, str(s.kind), s.currency, s.tier, 1 if s.enabled else 0)
-                for s in stores
-            ],
-        )
+        sync_store_table(self._conn, stores)
 
     def _persist(self, run_id: int, store: StoreConfig, listings: Sequence[RawListing]) -> int:
-        """Upsert the listing, ALWAYS append a price point.
-
-        first_seen is deliberately left alone on conflict: it is a fact about
-        when this listing appeared, and overwriting it every run would erase it.
-        image_url is filled/refreshed when the new scrape carries a non-empty
-        URL, but an empty/None image_url never wipes an existing cover.
-        """
-        now = now_iso()
-        saved = 0
-        # Listing IDs already persisted in this run. Prevents the SKU-rename
-        # URL fallback below from collapsing two distinct SKUs that legitimately
-        # share a URL in the same run.
-        claimed_ids: set[int] = set()
-        self._conn.execute("BEGIN")
-        try:
-            for item in listings:
-                # Only web links get stored. Every adapter's output funnels
-                # through here, and a store's own data decides this URL: a
-                # WooCommerce `permalink` is saved as received, and urljoin()
-                # keeps a `javascript:` scheme intact. Rendered as an href on
-                # the dashboard's origin, that is script running past every
-                # other protection the dashboard has.
-                if not _is_web_url(item.url):
-                    continue
-                # Prevent mutable merchant SKU edits (seen live on nekavo and
-                # nistore) from minting duplicate rows and splitting price
-                # history: if (store_id, sku) is new, reuse an unclaimed
-                # existing listing with the exact same (store_id, url, region,
-                # platform, condition) and update its sku in place.
-                existing_by_sku = self._conn.execute(
-                    "SELECT id FROM listing WHERE store_id = ? AND sku = ?",
-                    (store.id, item.sku),
-                ).fetchone()
-                existing_by_url = None
-                if existing_by_sku is None:
-                    candidates = self._conn.execute(
-                        "SELECT id FROM listing "
-                        "WHERE store_id = ? AND url = ? AND region = ? "
-                        "  AND platform = ? AND condition = ? "
-                        "ORDER BY last_seen DESC, id DESC",
-                        (store.id, item.url, str(item.region), str(item.platform), str(item.condition)),
-                    ).fetchall()
-                    existing_by_url = next((c for c in candidates if c["id"] not in claimed_ids), None)
-
-                if existing_by_url is not None:
-                    row = self._conn.execute(
-                        "UPDATE listing SET sku=?, raw_title=?, platform=?, condition=?, "
-                        "image_url=COALESCE(NULLIF(TRIM(?), ''), image_url), "
-                        "last_seen=? WHERE id=? RETURNING id",
-                        (
-                            item.sku,
-                            item.title,
-                            str(item.platform),
-                            str(item.condition),
-                            item.image_url,
-                            now,
-                            existing_by_url["id"],
-                        ),
-                    ).fetchone()
-                else:
-                    row = self._conn.execute(
-                        "INSERT INTO listing (store_id, sku, url, raw_title, platform, region, "
-                        "condition, image_url, first_seen, last_seen) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                        "ON CONFLICT(store_id, sku) DO UPDATE SET url=excluded.url, "
-                        "raw_title=excluded.raw_title, platform=excluded.platform, "
-                        "region=excluded.region, condition=excluded.condition, "
-                        "image_url=COALESCE(NULLIF(TRIM(excluded.image_url), ''), listing.image_url), "
-                        "last_seen=excluded.last_seen RETURNING id",
-                        (
-                            store.id,
-                            item.sku,
-                            item.url,
-                            item.title,
-                            str(item.platform),
-                            str(item.region),
-                            str(item.condition),
-                            item.image_url,
-                            now,
-                            now,
-                        ),
-                    ).fetchone()
-                if row is None:
-                    continue
-                claimed_ids.add(row["id"])
-
-                inr, rate_date = (
-                    self._fx.to_inr(item.native_price, item.native_currency)
-                    if self._fx is not None
-                    else (item.native_price if item.native_currency == "INR" else None, None)
-                )
-                self._conn.execute(
-                    "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, "
-                    "native_price, inr_price, fx_rate_date, in_stock) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        row["id"],
-                        run_id,
-                        now,
-                        item.native_currency,
-                        item.native_price,
-                        inr,
-                        rate_date,
-                        1 if item.in_stock else 0,
-                    ),
-                )
-                saved += 1
-            self._conn.execute("COMMIT")
-        except Exception:
-            self._conn.execute("ROLLBACK")
-            raise
-        return saved
+        return persist_listings(self._conn, run_id, store, listings, fx=self._fx)
 
     def _record(
         self, run_id: int, store_id: str, status: str, found: int, ms: int, detail: str | None
     ) -> None:
-        self._conn.execute(
-            "INSERT OR REPLACE INTO run_store (run_id, store_id, status, listings_found, "
-            "duration_ms, detail) VALUES (?, ?, ?, ?, ?, ?)",
-            (run_id, store_id, status, found, ms, detail),
-        )
+        record_store_run(self._conn, run_id, store_id, status, found, ms, detail)
