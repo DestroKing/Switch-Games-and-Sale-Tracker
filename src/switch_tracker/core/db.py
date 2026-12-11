@@ -157,6 +157,15 @@ CREATE TABLE IF NOT EXISTS game_redirect (
   new_title  TEXT NOT NULL,
   PRIMARY KEY (old_title, platform)
 );
+
+-- Idempotency receipts for externally synced store snapshots (services/sync.py).
+-- Prevents a retried upload from appending duplicate price_point rows and
+-- flattening price-movement calculations.
+CREATE TABLE IF NOT EXISTS ingest_receipt (
+  idempotency_key TEXT PRIMARY KEY,
+  run_id          INTEGER NOT NULL REFERENCES run(id),
+  ingested_at     TEXT NOT NULL
+);
 """
 
 

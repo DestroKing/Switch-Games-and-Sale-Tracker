@@ -19,7 +19,11 @@ from switch_tracker.fx.rates import FxService
 from switch_tracker.services.collect import CollectService, select_stores
 
 
-def needs_browser(stores: Sequence[StoreConfig], only: tuple[str, ...]) -> bool:
+def needs_browser(
+    stores: Sequence[StoreConfig],
+    only: tuple[str, ...],
+    exclude: tuple[str, ...] = (),
+) -> bool:
     """Does this run require Chromium?
 
     Asked of the SELECTION, never of ``enabled``. The previous form was
@@ -33,7 +37,7 @@ def needs_browser(stores: Sequence[StoreConfig], only: tuple[str, ...]) -> bool:
     Still a real gate: an HTTP-only selection must not pay for launching a
     browser, which is the saving this check was added for.
     """
-    return any(s.kind is AdapterKind.BROWSER for s in select_stores(stores, only))
+    return any(s.kind is AdapterKind.BROWSER for s in select_stores(stores, only, exclude))
 
 
 async def run(run_id: int, only: tuple[str, ...] = ()) -> int:
@@ -42,10 +46,11 @@ async def run(run_id: int, only: tuple[str, ...] = ()) -> int:
 
     config = settings.load()
     stores = overrides.active_stores()
+    exclude = settings.skip_stores()
     client = PoliteClient()
 
     provider = None
-    if needs_browser(stores, only):
+    if needs_browser(stores, only, exclude):
         from switch_tracker.adapters.browser.provider import BrowserProvider
 
         provider = BrowserProvider(headless=not config.headful)
@@ -61,7 +66,7 @@ async def run(run_id: int, only: tuple[str, ...] = ()) -> int:
         # The FULL store list plus the selection -- see CollectService.run:
         # the store table projects every store's enabled flag, so pre-filtering
         # here would stop disabled stores being synced.
-        await service.run(stores, run_id=run_id, only=only)
+        await service.run(stores, run_id=run_id, only=only, exclude=exclude)
     finally:
         if provider is not None:
             print(f"browser engine: {provider.launched_channel}", file=sys.stderr)

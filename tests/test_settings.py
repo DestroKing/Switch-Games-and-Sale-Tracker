@@ -58,3 +58,15 @@ def test_an_empty_tracker_db_means_the_default_not_the_current_folder(
 ) -> None:
     monkeypatch.setenv("TRACKER_DB", "")
     assert paths.db_path() == data_dir / "tracker.db"
+
+
+def test_skip_and_ingest_store_lists_parse_comma_separated_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TRACKER_SKIP_STORES", raising=False)
+    monkeypatch.delenv("TRACKER_INGEST_STORES", raising=False)
+    assert settings.skip_stores() == ()
+    assert settings.ingest_allow_stores() == ()
+
+    monkeypatch.setenv("TRACKER_SKIP_STORES", " playasia , amazon_in , ")
+    monkeypatch.setenv("TRACKER_INGEST_STORES", "playasia,amazon_in")
+    assert settings.skip_stores() == ("playasia", "amazon_in")
+    assert settings.ingest_allow_stores() == ("playasia", "amazon_in")
