@@ -405,6 +405,40 @@ class TestBestDealsSort:
         ]
         assert [r["game"] for r in rows] == ["no discount", "best deal", "sold out"]
 
+    def test_disabled_stores_are_hidden_from_games_listings_facets_movers_and_history(self, conn) -> None:
+        conn.execute(
+            "INSERT INTO store VALUES ('pnpgamesonline','PNP Games','https://pnp','WOOCOMMERCE','CAD',2,0)"
+        )
+        d1, d2 = _days_ago(2), _days_ago(1)
+        add_listing(conn, 1, "amazon", "Zelda Echoes")
+        add_listing(conn, 2, "pnpgamesonline", "Zelda Echoes")
+        add_price(conn, 1, 1, 4500, at=d1)
+        add_price(conn, 1, 2, 4500, at=d2)
+        add_price(conn, 2, 1, 4000, at=d1)
+        add_price(conn, 2, 2, 3000, at=d2)
+        matcher.rematch(conn)
+
+        games_res = queries.games(conn, queries.ListingQuery())["rows"]
+        assert len(games_res) == 1
+        assert games_res[0]["best_store"] == "Amazon"
+        assert games_res[0]["offers"] == 1
+        assert games_res[0]["lowest_ever"] == 4500
+
+        listings_res = queries.listings(conn, queries.ListingQuery())["rows"]
+        assert [r["store"] for r in listings_res] == ["Amazon"]
+
+        facets_res = queries.facets(conn, queries.ListingQuery())
+        assert [s["id"] for s in facets_res["stores"]] == ["amazon"]
+
+        movers_res = queries.movers(conn)
+        assert movers_res == []
+
+        history_res = queries.game_history(conn, "zelda echoes", "SWITCH")
+        assert {r["store"] for r in history_res} == {"Amazon"}
+
+        summary_res = queries.summary(conn)
+        assert summary_res == {"listings": 1, "stores": 1, "points": 2, "unmatched": 0}
+
 
 class TestLowestEver:
     def test_reports_the_lowest_price_ever_recorded_across_stores_and_runs(self, shelf) -> None:
@@ -1320,8 +1354,7 @@ class TestStaleAndDisabledOffers:
 
         all_rows = queries.listings(conn, queries.ListingQuery(in_stock_only=False))["rows"]
         by_id = {r["id"]: r for r in all_rows}
-        assert set(by_id) == {1, 2}
-        assert by_id[1]["in_stock"] == 0
+        assert set(by_id) == {2}
         assert by_id[2]["in_stock"] == 1
 
         in_stock_rows = queries.listings(conn, queries.ListingQuery(in_stock_only=True))["rows"]
@@ -1394,7 +1427,7 @@ class TestStaleAndDisabledOffers:
 
         f = queries.facets(conn, queries.ListingQuery(in_stock_only=True))
         counts = {s["id"]: s["n"] for s in f["stores"]}
-        assert counts == {"disabled_shop": 0, "amazon": 0, "nistore": 1}
+        assert counts == {"amazon": 0, "nistore": 1}
 
 
 class TestGameImageUrl:

@@ -41,7 +41,7 @@ class TestShippedList:
         store = next(s for s in STORES if s.id == "designinfo")
         assert store.platform_hint is None
 
-    @pytest.mark.parametrize("store_id", ["zozila"])
+    @pytest.mark.parametrize("store_id", ["zozila", "pnpgamesonline"])
     def test_known_non_cartridge_stores_ship_disabled(self, store_id: str) -> None:
         assert next(s for s in STORES if s.id == store_id).enabled is False
 
@@ -231,7 +231,7 @@ class TestGroup2ApiStores:
     """Four verified API stores added together: two domestic Shopify (INR) and
     two Canadian import stores (CAD, ships_from_abroad, default_region=US)."""
 
-    @pytest.mark.parametrize("store_id", ["sameo", "sahnienterprises", "pnpgamesonline", "videogamesplus"])
+    @pytest.mark.parametrize("store_id", ["sameo", "sahnienterprises", "videogamesplus"])
     def test_every_store_is_enabled_and_scoped(self, store_id: str) -> None:
         store = next((s for s in STORES if s.id == store_id), None)
         assert store is not None

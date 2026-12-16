@@ -118,10 +118,14 @@ def fx_rates(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def summary(conn: sqlite3.Connection) -> dict[str, int]:
     row = conn.execute(
-        "SELECT (SELECT COUNT(*) FROM listing) AS listings, "
-        "(SELECT COUNT(DISTINCT store_id) FROM listing) AS stores, "
-        "(SELECT COUNT(*) FROM price_point) AS points, "
-        "(SELECT COUNT(*) FROM listing WHERE game_id IS NULL) AS unmatched"
+        "SELECT "
+        "(SELECT COUNT(*) FROM listing l JOIN store s ON s.id = l.store_id WHERE s.enabled = 1) AS listings, "
+        "(SELECT COUNT(DISTINCT l.store_id) FROM listing l JOIN store s ON s.id = l.store_id "
+        "WHERE s.enabled = 1) AS stores, "
+        "(SELECT COUNT(*) FROM price_point pp JOIN listing l ON l.id = pp.listing_id "
+        "JOIN store s ON s.id = l.store_id WHERE s.enabled = 1) AS points, "
+        "(SELECT COUNT(*) FROM listing l JOIN store s ON s.id = l.store_id "
+        "WHERE s.enabled = 1 AND l.game_id IS NULL) AS unmatched"
     ).fetchone()
     return dict(row)
 
@@ -253,7 +257,7 @@ _CHANGE_PCT = "((latest.inr_price - previous.inr_price) / previous.inr_price) * 
 def _filters(query: ListingQuery) -> tuple[list[str], list[Any]]:
     """WHERE terms shared by listings() and games(), so the two views can never
     disagree about what a filter means. Expects aliases ``l``, ``s`` and ``latest``."""
-    where: list[str] = []
+    where: list[str] = ["s.enabled = 1"]
     params: list[Any] = []
 
     if query.q:
@@ -389,8 +393,10 @@ GAME_SORT_COLUMNS = {
 #: watchlist entry then named itself after a used copy. A scalar subquery, not
 #: an aggregate, so the single-MIN() bare-column rule below still holds.
 _DISPLAY_TITLE = """(
-    SELECT d.raw_title FROM listing d JOIN game dg ON dg.id = d.game_id
-    WHERE dg.canonical_title = g.canonical_title AND d.platform = l.platform
+    SELECT d.raw_title FROM listing d
+    JOIN store ds ON ds.id = d.store_id
+    JOIN game dg ON dg.id = d.game_id
+    WHERE dg.canonical_title = g.canonical_title AND d.platform = l.platform AND ds.enabled = 1
     ORDER BY d.condition = 'PRE_OWNED', length(d.raw_title), d.raw_title
     LIMIT 1
 )"""
@@ -426,6 +432,7 @@ _LISTING_IMAGE_URL = """(
     )
     WHERE dg.canonical_title = page.game
       AND d.platform = page.platform
+      AND ds.enabled = 1
       AND d.image_url IS NOT NULL
       AND (d.image_url LIKE 'https://%' OR d.image_url LIKE 'http://%')
       AND LOWER(d.image_url) NOT LIKE '%/in_badge.png'
@@ -538,8 +545,12 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         return f"""
             FROM price_point pp
             JOIN listing x ON x.id = pp.listing_id
+            JOIN store xs ON xs.id = x.store_id
             JOIN game xg ON xg.id = x.game_id
-            WHERE xg.canonical_title = {outer}.game AND x.platform = {outer}.platform {" ".join(narrow)}
+            WHERE xg.canonical_title = {outer}.game
+              AND x.platform = {outer}.platform
+              AND xs.enabled = 1
+              {" ".join(narrow)}
         """
 
     def _peer_select(outer: str) -> tuple[str, list[Any]]:
@@ -839,7 +850,8 @@ def movers(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             JOIN store s ON s.id = l.store_id
             JOIN price_point latest ON latest.id = {_LATEST_ID}
             JOIN price_point prev ON prev.id = {_PREVIOUS_ID}
-            WHERE latest.inr_price <> prev.inr_price
+            WHERE s.enabled = 1
+            AND latest.inr_price <> prev.inr_price
             AND prev.inr_price > 0
             AND {_STILL_LISTED}
             """
@@ -910,17 +922,26 @@ def facets(conn: sqlite3.Connection, query: ListingQuery | None = None) -> dict[
         "stores": _rows(
             conn.execute(
                 "SELECT s.id, s.name, COUNT(l.id) AS n FROM store s "
-                "JOIN listing l ON l.store_id = s.id GROUP BY s.id ORDER BY s.name"
+                "JOIN listing l ON l.store_id = s.id WHERE s.enabled = 1 GROUP BY s.id ORDER BY s.name"
             )
         ),
         "platforms": _rows(
-            conn.execute("SELECT platform, COUNT(*) AS n FROM listing GROUP BY platform ORDER BY n DESC")
+            conn.execute(
+                "SELECT l.platform, COUNT(*) AS n FROM listing l "
+                "JOIN store s ON s.id = l.store_id WHERE s.enabled = 1 GROUP BY l.platform ORDER BY n DESC"
+            )
         ),
         "regions": _rows(
-            conn.execute("SELECT region, COUNT(*) AS n FROM listing GROUP BY region ORDER BY n DESC")
+            conn.execute(
+                "SELECT l.region, COUNT(*) AS n FROM listing l "
+                "JOIN store s ON s.id = l.store_id WHERE s.enabled = 1 GROUP BY l.region ORDER BY n DESC"
+            )
         ),
         "conditions": _rows(
-            conn.execute("SELECT condition, COUNT(*) AS n FROM listing GROUP BY condition ORDER BY n DESC")
+            conn.execute(
+                "SELECT l.condition, COUNT(*) AS n FROM listing l "
+                "JOIN store s ON s.id = l.store_id WHERE s.enabled = 1 GROUP BY l.condition ORDER BY n DESC"
+            )
         ),
     }
     if query is not None:
@@ -948,7 +969,7 @@ def game_history(conn: sqlite3.Connection, game: str, platform: str = "") -> lis
     """Chronological price points across all listings of a matched game."""
     if not game:
         return []
-    where = ["g.canonical_title = ?"]
+    where = ["g.canonical_title = ?", "s.enabled = 1"]
     params: list[Any] = [game]
     if platform:
         where.append("l.platform = ?")

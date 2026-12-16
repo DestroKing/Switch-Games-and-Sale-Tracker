@@ -310,15 +310,14 @@ STORES: tuple[StoreConfig, ...] = (
         kind=AdapterKind.WOOCOMMERCE,
         currency="CAD",
         tier=2,
-        enabled=True,
+        enabled=False,
         platform_hint=Platform.SWITCH,
         ships_from_abroad=True,
         default_region=Region.US,
         collections=("switch", "switch-2"),
         note=(
-            "Canadian WooCommerce import store quoting CAD; scoped to its Switch and "
-            "Switch 2 categories. Untagged stock defaults to US (ESRB) while explicit "
-            "(EU)/(JP) tags in titles still override it."
+            "Disabled: does not ship to India. Canadian WooCommerce store quoting CAD; "
+            "scoped to its Switch and Switch 2 categories."
         ),
     ),
     StoreConfig(
