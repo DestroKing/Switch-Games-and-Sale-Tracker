@@ -1,5 +1,5 @@
 import {
-  $, esc, safeHref, safeImg, num, inr, fmtDate, skeleton, importBadge, tags, gameThumb,
+  $, esc, safeHref, safeImg, num, inr, fmtDate, skeleton, importBadge, landedNote, tags, gameThumb,
 } from "./dom.js";
 import { api } from "./api.js";
 import { watchedKeys, watchKey, watchButton, saveWatch, dropWatch, syncWatchButtons } from "./watchlist.js";
@@ -208,7 +208,9 @@ function renderOffersTable(rows) {
       <th class="plain" scope="col">Details</th>
       <th class="plain num" scope="col">Price</th>
     </tr></thead>
-    <tbody>${rows.map((r) => `<tr>
+    <tbody>${rows.map((r) => {
+      const offerLanded = landedNote(r.inr_price, r.ships_from_abroad, r.landed_price);
+      return `<tr>
       <td>
         <a class="name offer-link" href="${safeHref(r.url)}" target="_blank" rel="noopener">${esc(r.store)}<span class="ext-arrow" aria-hidden="true">↗</span></a>${importBadge(r.ships_from_abroad)}
       </td>
@@ -216,11 +218,14 @@ function renderOffersTable(rows) {
         r.store === "Hobbyall" && r.region === "JP" ? ' <span class="muted">JP cover art</span>' : ""
       }</span></td>
       <td class="num price">${inr(r.inr_price)}${
+        offerLanded ? `<span class="price-note">${offerLanded}</span>` : ""
+      }${
         r.native_currency && r.native_currency !== "INR"
           ? `<span class="price-note lowest">${esc(r.native_currency)} ${num(r.native_price)}</span>`
           : ""
       }</td>
-    </tr>`).join("")}</tbody></table></div>`;
+    </tr>`;
+    }).join("")}</tbody></table></div>`;
 }
 
 export function closeDrawer() {
@@ -236,6 +241,8 @@ export async function openDrawer({
   bestPrice = null,
   lowestEver = null,
   atLowest = false,
+  shipsFromAbroad = false,
+  landedPrice = null,
   triggerEl = null,
 }) {
   const dialog = $("gameDrawer");
@@ -252,8 +259,10 @@ export async function openDrawer({
     ? '<span class="tag sw2">Switch 2</span>'
     : '<span class="tag">Switch</span>';
 
+  const landedHtml = landedNote(bestPrice, shipsFromAbroad, landedPrice);
   const priceSummary = bestPrice !== null && bestPrice !== undefined
     ? `<span class="drawer-best">${inr(bestPrice)}</span>` +
+      (landedHtml ? ` <span class="drawer-landed">${landedHtml}</span>` : "") +
       (atLowest
         ? ' <span class="tag low">lowest ever</span>'
         : lowestEver !== null && lowestEver !== undefined && lowestEver < bestPrice

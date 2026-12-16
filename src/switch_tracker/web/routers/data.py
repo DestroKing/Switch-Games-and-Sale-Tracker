@@ -25,6 +25,12 @@ def summary(request: Request, conn: Conn) -> Response:
     return cache.cached_json(request, conn, "/api/summary", lambda: queries.summary(conn))
 
 
+@router.get("/fx")
+def fx(request: Request, conn: Conn) -> Response:
+    """Latest INR exchange rates and customs duty percentage for the import calculator."""
+    return cache.cached_json(request, conn, "/api/fx", lambda: queries.fx_rates(conn))
+
+
 @router.get("/health")
 def health(request: Request, conn: Conn) -> Response:
     admin = is_admin(request)

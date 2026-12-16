@@ -280,11 +280,13 @@ class TestBestDealsSort:
         add_price(conn, 3, 1, 6000, at=recent)
         matcher.rematch(conn)
 
-        # With condition=NEW (all shops), peer is Play-Asia NEW ₹6,000 -> 33.3% savings
+        # With condition=NEW (all shops), peer is Play-Asia NEW ₹6,000 (~₹7,859 landed) -> ~49.1% savings
         new_all = queries.games(
             conn, queries.ListingQuery(stores=("amazon",), condition="NEW", sort="deal", direction="desc")
         )["rows"][0]
-        assert new_all["deal_savings_pct"] == pytest.approx(33.3, abs=0.1)
+        expected_landed = 6000 * queries.IMPORT_CUSTOMS_MULTIPLIER
+        expected_pct = ((expected_landed - 4000) / expected_landed) * 100.0
+        assert new_all["deal_savings_pct"] == pytest.approx(expected_pct, abs=0.2)
 
         # With condition=NEW + domestic_only=True, Play-Asia is excluded -> no NEW domestic peer
         new_india = queries.games(
@@ -294,6 +296,51 @@ class TestBestDealsSort:
             ),
         )["rows"][0]
         assert new_india["deal_savings_pct"] is None
+
+    def test_import_store_uses_landed_customs_multiplier_for_deal_comparison(self, conn) -> None:
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://pa.com','BROWSER','USD',2,1)")
+        recent = _days_ago(1)
+        # Game A: Play-Asia ₹3,500 (~₹4,584 landed) vs Amazon ₹4,200 -> NOT cheaper after ~31% customs
+        add_listing(conn, 1, "playasia", "Customs Trap")
+        add_listing(conn, 2, "amazon", "Customs Trap")
+        add_price(conn, 1, 1, 3500, at=recent)
+        add_price(conn, 2, 1, 4200, at=recent)
+
+        # Game B: Play-Asia ₹3,000 (~₹3,929 landed) vs Amazon ₹5,000 -> genuinely cheaper even after customs
+        add_listing(conn, 3, "playasia", "True Import Deal")
+        add_listing(conn, 4, "amazon", "True Import Deal")
+        add_price(conn, 3, 1, 3000, at=recent)
+        add_price(conn, 4, 1, 5000, at=recent)
+        matcher.rematch(conn)
+
+        rows = queries.games(conn, queries.ListingQuery(stores=("playasia",), sort="deal", direction="desc"))[
+            "rows"
+        ]
+        assert [r["game"] for r in rows] == ["true deal", "customs trap"]
+        assert rows[0]["landed_price"] == round(3000 * queries.IMPORT_CUSTOMS_MULTIPLIER)
+        assert rows[0]["deal_savings_pct"] == pytest.approx(
+            ((5000 - 3000 * queries.IMPORT_CUSTOMS_MULTIPLIER) / 5000) * 100.0, abs=0.2
+        )
+        assert rows[1]["landed_price"] == round(3500 * queries.IMPORT_CUSTOMS_MULTIPLIER)
+        assert rows[1]["deal_savings_pct"] is None
+
+    def test_fx_rates_returns_latest_inr_rates(self, conn) -> None:
+        conn.execute(
+            "INSERT INTO fx_rate (base, quote, rate, rate_date, fetched_at) "
+            "VALUES ('USD', 'INR', 83.5, '2026-12-01', '2026-12-01T00:00:00Z')"
+        )
+        conn.execute(
+            "INSERT INTO fx_rate (base, quote, rate, rate_date, fetched_at) "
+            "VALUES ('USD', 'INR', 84.2, '2026-12-10', '2026-12-10T00:00:00Z')"
+        )
+        conn.execute(
+            "INSERT INTO fx_rate (base, quote, rate, rate_date, fetched_at) "
+            "VALUES ('JPY', 'INR', 0.56, '2026-12-10', '2026-12-10T00:00:00Z')"
+        )
+        result = queries.fx_rates(conn)
+        assert result["customs_pct"] == pytest.approx(30.98, abs=0.01)
+        assert result["rates"]["USD"]["rate"] == pytest.approx(84.2)
+        assert result["rates"]["JPY"]["rate"] == pytest.approx(0.56)
 
     def test_unpriced_games_sort_last_under_deal_sort(self, conn) -> None:
         recent = _days_ago(1)
@@ -332,9 +379,12 @@ class TestBestDealsSort:
             conn,
             queries.ListingQuery(stores=("amazon", "nistore"), sort="deal", direction="desc"),
         )["rows"][0]
-        # Must ignore mx2's ₹0 and nistore (in selected set), comparing against playasia's ₹5,000 -> 20%
-        assert row["deal_peer_price"] == 5000
-        assert row["deal_savings_pct"] == pytest.approx(20.0, abs=0.1)
+        # Must ignore mx2's ₹0 and nistore (in selected set), comparing against playasia's landed ₹6,549
+        expected_peer = 5000 * queries.IMPORT_CUSTOMS_MULTIPLIER
+        assert row["deal_peer_price"] == round(expected_peer)
+        assert row["deal_savings_pct"] == pytest.approx(
+            ((expected_peer - 4000) / expected_peer) * 100.0, abs=0.2
+        )
 
     def test_deal_sort_ascending_keeps_in_stock_ahead_of_out_of_stock(self, conn) -> None:
         recent = _days_ago(1)
@@ -1133,11 +1183,14 @@ class TestMatchesTheShippedQuery:
         self, populated: sqlite3.Connection, query: queries.ListingQuery
     ) -> None:
         actual = queries.listings(populated, query)
-        # listings() annotates each row with ships_from_abroad from store config;
-        # strip that non-SQL field before comparing against the frozen SQL oracle.
+        # listings() annotates each row with ships_from_abroad and landed_price from store config;
+        # strip those non-SQL fields before comparing against the frozen SQL oracle.
         stripped = {
             **actual,
-            "rows": [{k: v for k, v in row.items() if k != "ships_from_abroad"} for row in actual["rows"]],
+            "rows": [
+                {k: v for k, v in row.items() if k not in ("ships_from_abroad", "landed_price")}
+                for row in actual["rows"]
+            ],
         }
         assert all(isinstance(row["ships_from_abroad"], bool) for row in actual["rows"])
         assert stripped == _oracle_listings(populated, query)

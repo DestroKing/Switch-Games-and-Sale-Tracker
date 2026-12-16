@@ -38,6 +38,9 @@ MIN_CHANGE_PCT = 1.0
 #: in_stock = 0 and cannot win "best price".
 STALE_AFTER_DAYS = 3
 
+#: Indian customs duty multiplier applied to abroad store prices (+30.98%).
+IMPORT_CUSTOMS_MULTIPLIER = 1.3098
+
 
 @dataclass(frozen=True, slots=True)
 class ListingQuery:
@@ -86,6 +89,31 @@ def _rows(cursor: sqlite3.Cursor) -> list[dict[str, Any]]:
 def _escape_like(term: str) -> str:
     """Make a user's search term literal inside a LIKE pattern."""
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def fx_rates(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Latest INR exchange rate per base currency from ``fx_rate``, plus customs duty %."""
+    rows = conn.execute(
+        """
+        SELECT f.base, f.rate, f.rate_date
+        FROM fx_rate f
+        WHERE f.quote = 'INR'
+          AND f.rate_date = (
+              SELECT MAX(f2.rate_date) FROM fx_rate f2
+              WHERE f2.base = f.base AND f2.quote = 'INR'
+          )
+        ORDER BY f.base ASC
+        """
+    ).fetchall()
+    rates = {
+        str(row["base"]).upper(): {"rate": float(row["rate"]), "date": str(row["rate_date"])}
+        for row in rows
+        if row["rate"] is not None and float(row["rate"]) > 0
+    }
+    return {
+        "rates": rates,
+        "customs_pct": round((IMPORT_CUSTOMS_MULTIPLIER - 1.0) * 100.0, 2),
+    }
 
 
 def summary(conn: sqlite3.Connection) -> dict[str, int]:
@@ -333,7 +361,14 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     )
     for row in rows:
         store_id = row.pop("store_id")
-        row["ships_from_abroad"] = store_id in abroad
+        is_abroad = store_id in abroad
+        row["ships_from_abroad"] = is_abroad
+        price = row.get("inr_price")
+        row["landed_price"] = (
+            round(price * IMPORT_CUSTOMS_MULTIPLIER)
+            if is_abroad and price is not None and price > 0
+            else None
+        )
     return {"total": total, "rows": rows, "offset": query.safe_offset(), "limit": query.safe_limit()}
 
 
@@ -474,6 +509,9 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     # Cheapest currently buyable offer at any OTHER store (outside the active
     # store filter when one is set, or any store other than the winning store
     # otherwise). Respects condition and domestic_only just like history does.
+    # Abroad stores are compared on landed cost (+30.98% customs) so an import
+    # only beats an Indian store when it is genuinely cheaper after duty.
+    abroad_list = _abroad()
     peer_narrow: list[str] = []
     peer_params: list[Any] = []
     if query.stores:
@@ -482,9 +520,19 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     if query.condition:
         peer_narrow.append("AND l.condition = ?")
         peer_params.append(query.condition)
-    if query.domestic_only and (abroad := _abroad()):
-        peer_narrow.append(f"AND l.store_id NOT IN ({', '.join('?' * len(abroad))})")
-        peer_params.extend(abroad)
+    if query.domestic_only and abroad_list:
+        peer_narrow.append(f"AND l.store_id NOT IN ({', '.join('?' * len(abroad_list))})")
+        peer_params.extend(abroad_list)
+
+    def _landed_expr(store_col: str, price_col: str) -> tuple[str, list[Any]]:
+        if not abroad_list:
+            return price_col, []
+        placeholders = ", ".join("?" * len(abroad_list))
+        return (
+            f"(CASE WHEN {store_col} IN ({placeholders}) "
+            f"THEN {price_col} * {IMPORT_CUSTOMS_MULTIPLIER} ELSE {price_col} END)",
+            list(abroad_list),
+        )
 
     def _history_from(outer: str) -> str:
         return f"""
@@ -494,10 +542,11 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             WHERE xg.canonical_title = {outer}.game AND x.platform = {outer}.platform {" ".join(narrow)}
         """
 
-    def _peer_select(outer: str) -> str:
+    def _peer_select(outer: str) -> tuple[str, list[Any]]:
         other_store = "" if query.stores else f"AND l.store_id != {outer}.best_store_id"
-        return f"""(
-            SELECT MIN(latest.inr_price)
+        peer_price_expr, peer_landed_params = _landed_expr("l.store_id", "latest.inr_price")
+        sql = f"""(
+            SELECT MIN({peer_price_expr})
             FROM listing l
             JOIN store s ON s.id = l.store_id
             JOIN game g ON g.id = l.game_id
@@ -510,10 +559,12 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
               {other_store}
               {" ".join(peer_narrow)}
         )"""
+        return sql, [*peer_landed_params, *peer_params]
 
     if column == "deal":
         history = _history_from("sub")
-        peer_subquery = _peer_select("sub")
+        peer_subquery, full_peer_params = _peer_select("sub")
+        best_landed_expr, best_landed_params = _landed_expr("sub.best_store_id", "sub.best_price")
         history_params = narrow_params * 3
         direction = query.sort_direction()
         price_tie = "ASC" if direction == "DESC" else "DESC"
@@ -533,11 +584,11 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
                 f"        SELECT enriched.*, "
                 f"               CASE "
                 f"                   WHEN enriched.best_in_stock = 1 "
-                f"                        AND enriched.best_price IS NOT NULL "
-                f"                        AND enriched.best_price > 0 "
+                f"                        AND enriched.best_landed_price IS NOT NULL "
+                f"                        AND enriched.best_landed_price > 0 "
                 f"                        AND enriched.peer_price IS NOT NULL "
-                f"                        AND enriched.peer_price > enriched.best_price "
-                f"                   THEN ((enriched.peer_price - enriched.best_price) "
+                f"                        AND enriched.peer_price > enriched.best_landed_price "
+                f"                   THEN ((enriched.peer_price - enriched.best_landed_price) "
                 f"                         / enriched.peer_price) * 100.0 "
                 f"                   ELSE NULL "
                 f"               END AS peer_savings_pct, "
@@ -564,6 +615,7 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
                 f"               END AS at_lowest_flag "
                 f"        FROM ("
                 f"            SELECT sub.*, "
+                f"                   {best_landed_expr} AS best_landed_price, "
                 f"                   {peer_subquery} AS peer_price, "
                 f"                   (SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
                 f"                   (SELECT MAX(pp.inr_price) {history}) AS highest_ever, "
@@ -574,12 +626,19 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
                 f"    ORDER BY {deal_order} "
                 f"    LIMIT ? OFFSET ?"
                 f") AS page",
-                [*peer_params, *history_params, *params, query.safe_limit(), query.safe_offset()],
+                [
+                    *best_landed_params,
+                    *full_peer_params,
+                    *history_params,
+                    *params,
+                    query.safe_limit(),
+                    query.safe_offset(),
+                ],
             )
         )
     else:
         history = _history_from("page")
-        peer_subquery = _peer_select("page")
+        peer_subquery, full_peer_params = _peer_select("page")
         history_params = narrow_params * 3
         rows = _rows(
             conn.execute(
@@ -593,7 +652,7 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
                 f"    ORDER BY {in_stock_first}{column} {query.sort_direction()}, game ASC, platform ASC "
                 f"    LIMIT ? OFFSET ?"
                 f") AS page",
-                [*peer_params, *history_params, *params, query.safe_limit(), query.safe_offset()],
+                [*full_peer_params, *history_params, *params, query.safe_limit(), query.safe_offset()],
             )
         )
     abroad_ids = _abroad_set()
@@ -601,9 +660,11 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         del row["best_rank"]
         best_store_id = row.pop("best_store_id")
         peer_price = row.pop("peer_price", None)
+        row.pop("best_landed_price", None)
         row.pop("peer_savings_pct", None)
         row.pop("at_lowest_flag", None)
-        row["ships_from_abroad"] = best_store_id in abroad_ids
+        is_abroad = best_store_id in abroad_ids
+        row["ships_from_abroad"] = is_abroad
         row["best_in_stock"] = bool(row["best_in_stock"])
         # "At its lowest" only means something with history and a real drop:
         # on a game seen in one collection, or one whose price never moved,
@@ -618,15 +679,23 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             and row["highest_ever"] > row["lowest_ever"]
         )
         best_price = row["best_price"]
+        row["landed_price"] = (
+            round(best_price * IMPORT_CUSTOMS_MULTIPLIER)
+            if is_abroad and best_price is not None and best_price > 0
+            else None
+        )
+        effective_best = (
+            best_price * IMPORT_CUSTOMS_MULTIPLIER if is_abroad and best_price is not None else best_price
+        )
         if (
             row["best_in_stock"]
-            and best_price is not None
-            and best_price > 0
+            and effective_best is not None
+            and effective_best > 0
             and peer_price is not None
-            and peer_price > best_price
+            and peer_price > effective_best
         ):
-            row["deal_savings_pct"] = round(((peer_price - best_price) / peer_price) * 100.0, 1)
-            row["deal_peer_price"] = peer_price
+            row["deal_savings_pct"] = round(((peer_price - effective_best) / peer_price) * 100.0, 1)
+            row["deal_peer_price"] = round(peer_price)
         else:
             row["deal_savings_pct"] = None
             row["deal_peer_price"] = None

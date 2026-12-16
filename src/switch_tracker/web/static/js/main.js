@@ -5,6 +5,7 @@ import { setCollectorStores, paintCollector, loadSchedule } from "./collector.js
 import { setMoversData, paintMoverStoreFilter, paintMovers, initMovers } from "./movers.js";
 import { loadWatch, initWatchlist } from "./watchlist.js";
 import { openDrawer, initDrawer } from "./drawer.js";
+import { initImportCalculator } from "./calculator.js";
 import { loadFacets, search, rerun, showGame, initCatalog } from "./catalog.js";
 import { setRunState, follow, isStreaming, initActions } from "./actions.js";
 
@@ -126,7 +127,7 @@ document.addEventListener("click", (e) => {
    INTO a field. */
 document.addEventListener("keydown", (e) => {
   if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
-  if ($("gameDrawer")?.open) return;
+  if ($("gameDrawer")?.open || $("importCalcDialog")?.open) return;
   const el = document.activeElement;
   if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable)) return;
   e.preventDefault();
@@ -136,7 +137,7 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if ($("gameDrawer")?.open) return; // Native <dialog> handles Escape and restores focus
+  if ($("gameDrawer")?.open || $("importCalcDialog")?.open) return; // Native <dialog> handles Escape and restores focus
   // Escape in the search box clears it, which is what a search field does
   // everywhere else -- and it is the fastest way out of a filtered view.
   if (document.activeElement === $("q") && $("q").value) {
@@ -201,6 +202,7 @@ initActions({ onRunComplete: boot });
 initMovers();
 initWatchlist({ onOpenDrawer: openDrawer });
 initDrawer({ onFilterInTable: showGame });
+initImportCalculator();
 initCatalog();
 
 // A run may already be going -- started on launch, or by a tab that has since

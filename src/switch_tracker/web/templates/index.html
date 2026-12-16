@@ -35,6 +35,7 @@
   <nav class="primary-nav" aria-label="Primary">
     <a href="{{ base }}/" class="nav-link" aria-current="page">Deals</a>
     <a href="{{ base }}/rarity" class="nav-link">Rarity Radar</a>
+    <button type="button" class="nav-link nav-calc" id="openImportCalc">Import calc</button>
   </nav>
   {% if admin %}
   <span class="status idle" id="runStatus">Idle</span>
@@ -257,6 +258,50 @@
         <h3 id="drawerOffersHead">Store offers</h3>
         <div id="drawerOffers"></div>
       </section>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="calc-dialog" id="importCalcDialog" aria-labelledby="calcTitle">
+  <div class="calc-panel">
+    <header class="calc-header">
+      <h2 id="calcTitle">Import price calculator</h2>
+      <button type="button" class="quiet drawer-close" id="calcClose" aria-label="Close import calculator">✕</button>
+    </header>
+    <div class="calc-body">
+      <div class="calc-grid">
+        <label class="calc-field">
+          <span>Currency</span>
+          <select id="calcCurrency">
+            <option value="USD" selected>USD ($)</option>
+            <option value="CAD">CAD (C$)</option>
+            <option value="JPY">JPY (¥)</option>
+            <option value="HKD">HKD (HK$)</option>
+            <option value="EUR">EUR (€)</option>
+            <option value="GBP">GBP (£)</option>
+            <option value="INR">INR (₹)</option>
+          </select>
+        </label>
+        <label class="calc-field">
+          <span>Game price</span>
+          <input type="number" id="calcPrice" inputmode="decimal" min="0" step="0.01" placeholder="e.g. 59.99">
+        </label>
+        <label class="calc-field">
+          <span>Shipping</span>
+          <input type="number" id="calcShipping" inputmode="decimal" min="0" step="0.01" value="0">
+        </label>
+        <label class="calc-field">
+          <span>Customs duty (%)</span>
+          <input type="number" id="calcCustoms" inputmode="decimal" min="0" max="200" step="0.01" value="30.98">
+        </label>
+        <label class="calc-field calc-field-full">
+          <span>Exchange rate (₹ per 1 unit)</span>
+          <input type="number" id="calcRate" inputmode="decimal" min="0" step="any">
+          <span class="calc-hint muted" id="calcRateHint"></span>
+        </label>
+      </div>
+      <div class="calc-result" id="calcResult" aria-live="polite" aria-atomic="true"></div>
+      <p class="calc-note muted">Indian customs duty on imported physical games is typically ~30.98% (28% IGST + SWS) on item + shipping. Actual courier handling fees may vary.</p>
     </div>
   </div>
 </dialog>

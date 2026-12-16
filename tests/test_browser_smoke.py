@@ -970,13 +970,25 @@ def test_best_deals_watchlist_sort_new_badge_and_chart_filter(
 
         page.goto(cloud_live_server, wait_until="networkidle")
 
-        # 1. Selecting a store auto-switches Games sort from Most stores -> Best deals.
+        # 1. Selecting a store auto-switches Games sort from Most stores -> Best deals,
+        # and Play-Asia rows display both sticker price and landed import price (+31% customs).
         sort_select = page.locator("#mobileSort")
         expect(sort_select).to_have_value("offers:desc")
         page.locator("#storeGroup > summary").click()
         page.locator('#storeBoxes input[value="playasia"]').check()
         expect(sort_select).to_have_value("deal:desc")
         assert "sort=deal" in page.url
+        expect(page.locator("#list .landed").first).to_contain_text("incl. 31% customs")
+
+        # 1b. Interactive Import Price Calculator dialog calculates live landed cost.
+        page.locator("#openImportCalc").click()
+        calc_dialog = page.locator("dialog#importCalcDialog")
+        expect(calc_dialog).to_be_visible()
+        page.locator("#calcCurrency").select_option("INR")
+        page.locator("#calcPrice").fill("4000")
+        expect(page.locator("#calcResult .calc-total")).to_contain_text("₹5,239")
+        page.keyboard.press("Escape")
+        expect(calc_dialog).to_be_hidden()
 
         # Reload preserves ?sort=deal&dir=desc.
         page.reload(wait_until="networkidle")
