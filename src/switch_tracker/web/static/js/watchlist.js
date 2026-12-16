@@ -385,7 +385,7 @@ export function paintWatch() {
       // The game the server resolved the watch to: an old key follows its redirect.
       const key = b?.game ?? w.game;
       const priceHtml = b
-        ? priceCell(b.best_price, b.lowest_ever, b.at_lowest, "watch-price")
+        ? priceCell(b.best_price, b.lowest_ever, b.at_lowest, "watch-price", b.ships_from_abroad, b.landed_price)
         : '<td class="num price watch-price">—</td>';
       const isNewDeal = newDealKeys.has(watchKey(w.game, w.platform));
       return `<tr class="${w.hit ? "is-deal" : ""}">
@@ -718,6 +718,8 @@ export function initWatchlist({ onOpenDrawer }) {
         bestPrice: b?.best_price ?? null,
         lowestEver: b?.lowest_ever ?? null,
         atLowest: Boolean(b?.at_lowest),
+        shipsFromAbroad: Boolean(b?.ships_from_abroad),
+        landedPrice: b?.landed_price ?? null,
         triggerEl: showBtn,
       });
     }

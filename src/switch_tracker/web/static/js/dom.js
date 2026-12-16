@@ -22,10 +22,31 @@ export const safeHref = (url) => (/^https?:\/\//i.test(String(url ?? "")) ? esc(
 /** An image src that only allows http(s) URLs; returns "" for null/invalid. */
 export const safeImg = (url) => (/^https?:\/\//i.test(String(url ?? "")) ? esc(url) : "");
 
-export const IMPORT_HINT = "Ships from abroad — shipping & ~30% customs extra";
+export const IMPORT_CUSTOMS_MULTIPLIER = 1.3098;
+export const IMPORT_HINT = "Ships from abroad — +30.98% customs duty & shipping extra";
 
 export const importBadge = (abroad) =>
   abroad ? `<span class="tag import" title="${IMPORT_HINT}">Import</span>` : "";
+
+/** Calculated landed INR price for an import offer (+30.98% Indian customs duty). */
+export function landedInr(price, abroad, precomputed = null) {
+  if (!abroad) return null;
+  if (precomputed !== null && precomputed !== undefined && precomputed !== "") {
+    const n = Number(precomputed);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  if (price === null || price === undefined || price === "") return null;
+  const p = Number(price);
+  if (!Number.isFinite(p) || !(p > 0)) return null;
+  return Math.round(p * IMPORT_CUSTOMS_MULTIPLIER);
+}
+
+export function landedNote(price, abroad, precomputed = null) {
+  const landed = landedInr(price, abroad, precomputed);
+  return landed !== null
+    ? `<span class="landed" title="Estimated landed price with 30.98% Indian customs duty (before shipping)">~${inr(landed)} incl. 31% customs</span>`
+    : "";
+}
 
 export function relTime(iso) {
   if (!iso) return "never";
@@ -60,14 +81,19 @@ export const tags = (r) =>
  *  history -- "lowest ever" when it IS the all-time low (only with 2+ runs of
  *  history; see queries.games), otherwise the low it has been, if lower. That
  *  answers "is this a good price?" without opening the chart. */
-export function priceCell(best, lowest, atLowest, extraClass = "") {
+export function priceCell(best, lowest, atLowest, extraClass = "", abroad = false, landedPrice = null) {
+  const landed = landedNote(best, abroad, landedPrice);
   const note = atLowest
     ? '<span class="tag low">lowest ever</span>'
     : lowest !== null && lowest !== undefined && best !== null && lowest < best
       ? `<span class="lowest">lowest ${inr(lowest)}</span>`
       : "";
   const cls = extraClass ? `num price ${extraClass}` : "num price";
-  return `<td class="${cls}">${inr(best)}${note ? `<span class="price-note">${note}</span>` : ""}</td>`;
+  return (
+    `<td class="${cls}">${inr(best)}` +
+    `${landed ? `<span class="price-note">${landed}</span>` : ""}` +
+    `${note ? `<span class="price-note">${note}</span>` : ""}</td>`
+  );
 }
 
 /** Short 1-2 character monogram fallback when a game has no box art. */

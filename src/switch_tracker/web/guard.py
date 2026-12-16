@@ -47,6 +47,7 @@ PUBLIC_GET = frozenset(
         "/",
         "/rarity",
         "/api/summary",
+        "/api/fx",
         "/api/health",
         "/api/movers",
         "/api/facets",

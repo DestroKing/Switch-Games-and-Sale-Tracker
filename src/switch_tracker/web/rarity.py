@@ -16,7 +16,7 @@ from typing import Any
 from switch_tracker.web import queries
 
 #: Indian customs duty multiplier applied to abroad store prices (+30.98%).
-IMPORT_CUSTOMS_MULTIPLIER = 1.3098
+IMPORT_CUSTOMS_MULTIPLIER = queries.IMPORT_CUSTOMS_MULTIPLIER
 
 VALID_TABS = ("buy_soon", "pre_owned", "oop", "restocked", "gone", "low_supply", "niche")
 VALID_PLATFORMS = ("", "SWITCH", "SWITCH2")

@@ -1,5 +1,5 @@
 import {
-  $, esc, safeHref, num, inr, fmtDate, skeleton, importBadge, tags, priceCell, gameThumb,
+  $, esc, safeHref, num, inr, fmtDate, skeleton, importBadge, landedNote, tags, priceCell, gameThumb,
 } from "./dom.js";
 import { api } from "./api.js";
 import {
@@ -196,6 +196,7 @@ const expander = (kind, attrs, label, extraClass = "") =>
 function listingRowHtml(r) {
   const moved = shared.movementById.get(r.id);
   const isDeal = moved && moved.pct < 0 && !moved.fx_suspect;
+  const landed = landedNote(r.inr_price, r.ships_from_abroad, r.landed_price);
   return `<tr class="${isDeal ? "is-deal" : ""}">
       ${expander("history", `data-id="${r.id}"`, `Price history for ${r.raw_title} at ${r.store}`, "listing-expand")}
       <td class="title-cell listing-title"><div class="clamp">
@@ -204,7 +205,7 @@ function listingRowHtml(r) {
       <td class="listing-store">${esc(r.store)}${importBadge(r.ships_from_abroad)}</td>
       <td class="num dim listing-native">${r.native_currency !== "INR"
         ? esc(r.native_currency) + " " + num(r.native_price) : ""}</td>
-      <td class="num price listing-price">${inr(r.inr_price)}</td>
+      <td class="num price listing-price">${inr(r.inr_price)}${landed ? `<span class="price-note">${landed}</span>` : ""}</td>
       ${deltaCell(r)}
     </tr>`;
 }
@@ -221,8 +222,8 @@ function dealBadge(g) {
   if (g.deal_savings_pct !== null && g.deal_savings_pct !== undefined && g.deal_savings_pct >= 1) {
     const pct = Math.round(g.deal_savings_pct);
     const title = g.deal_peer_price
-      ? `Next lowest in-stock store: ${inr(g.deal_peer_price)}`
-      : "Cheaper than other in-stock stores";
+      ? `Next lowest in-stock store (landed): ${inr(g.deal_peer_price)}`
+      : "Cheaper than other in-stock stores (incl. ~31% import customs)";
     return `<span class="tag deal" title="${esc(title)}">−${pct}% vs others</span>`;
   }
   if (
@@ -255,11 +256,12 @@ function gameRowHtml(g) {
           data-game="${esc(g.game)}" data-platform="${esc(g.platform)}"
           data-title="${esc(g.title)}" data-image="${esc(g.image_url || "")}"
           data-best="${esc(g.best_price ?? "")}" data-lowest="${esc(g.lowest_ever ?? "")}"
-          data-at-lowest="${g.at_lowest ? "1" : ""}"
+          data-at-lowest="${g.at_lowest ? "1" : ""}" data-abroad="${g.ships_from_abroad ? "1" : ""}"
+          data-landed="${esc(g.landed_price ?? "")}"
           title="View price history and store offers">${esc(g.title)}</button><span class="meta">${
           g.platform === "SWITCH2" ? '<span class="tag sw2">Switch 2</span>' : ""}</span></div>
       </div></td>
-      ${priceCell(g.best_price, g.lowest_ever, g.at_lowest, "game-price")}
+      ${priceCell(g.best_price, g.lowest_ever, g.at_lowest, "game-price", g.ships_from_abroad, g.landed_price)}
       <td class="game-where"><a href="${safeHref(g.best_url)}" target="_blank" rel="noopener">${esc(g.best_store)}</a>` +
       `${importBadge(g.ships_from_abroad)}<span class="meta">${tags({ ...best, platform: "" })}${dealBadge(g)}</span></td>
       <td class="num game-offers">${offersLabel(g)}</td>
@@ -281,12 +283,14 @@ function gameCardHtml(g) {
     dealBadge(g) +
     (g.at_lowest ? '<span class="tag low">Lowest ever</span>' : "") +
     (!g.best_in_stock ? '<span class="tag oos">Out of stock</span>' : "");
+  const cardLanded = landedNote(g.best_price, g.ships_from_abroad, g.landed_price);
   return `<article class="game-card${g.at_lowest ? " is-lowest" : ""}">
       <button type="button" class="game-card-trigger open-drawer"
         data-game="${esc(g.game)}" data-platform="${esc(g.platform)}"
         data-title="${esc(g.title)}" data-image="${esc(g.image_url || "")}"
         data-best="${esc(g.best_price ?? "")}" data-lowest="${esc(g.lowest_ever ?? "")}"
-        data-at-lowest="${g.at_lowest ? "1" : ""}"
+        data-at-lowest="${g.at_lowest ? "1" : ""}" data-abroad="${g.ships_from_abroad ? "1" : ""}"
+        data-landed="${esc(g.landed_price ?? "")}"
         title="View price history and store offers">
         <div class="game-card-media">
           ${gameThumb(g.image_url, g.title, "card-thumb")}
@@ -299,6 +303,7 @@ function gameCardHtml(g) {
           <span class="game-card-price">${inr(g.best_price)}</span>
           ${lowestNote}
         </div>
+        ${cardLanded ? `<div class="game-card-landed">${cardLanded}</div>` : ""}
         <div class="game-card-store">
           <a href="${safeHref(g.best_url)}" target="_blank" rel="noopener">${esc(g.best_store)}</a>${
             importBadge(g.ships_from_abroad)}${extraTags ? `<span class="meta">${extraTags}</span>` : ""}
@@ -629,7 +634,7 @@ export function initCatalog() {
   $("list").addEventListener("click", async (e) => {
     const drawerBtn = e.target.closest("button.open-drawer");
     if (drawerBtn) {
-      const { game, platform, title, image, best, lowest, atLowest } = drawerBtn.dataset;
+      const { game, platform, title, image, best, lowest, atLowest, abroad, landed } = drawerBtn.dataset;
       openDrawer({
         game,
         platform,
@@ -638,6 +643,8 @@ export function initCatalog() {
         bestPrice: best !== "" && best !== undefined ? Number(best) : null,
         lowestEver: lowest !== "" && lowest !== undefined ? Number(lowest) : null,
         atLowest: atLowest === "1",
+        shipsFromAbroad: abroad === "1",
+        landedPrice: landed !== "" && landed !== undefined ? Number(landed) : null,
         triggerEl: drawerBtn,
       });
       return;
