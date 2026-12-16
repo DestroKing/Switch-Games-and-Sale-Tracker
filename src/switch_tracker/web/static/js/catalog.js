@@ -3,7 +3,7 @@ import {
 } from "./dom.js";
 import { api } from "./api.js";
 import {
-  state, BLANK, shared, COLS, colsFor, filterParams, pageParams, queryString, LAYOUT_STORAGE_KEY,
+  state, BLANK, shared, COLS, colsFor, isValidSort, filterParams, pageParams, queryString, LAYOUT_STORAGE_KEY,
 } from "./state.js";
 import { watchedKeys, watchKey, watchButton, saveWatch, dropWatch, syncWatchButtons } from "./watchlist.js";
 import { openDrawer } from "./drawer.js";
@@ -71,6 +71,7 @@ export function syncLayoutControls() {
   layoutEl.querySelectorAll("button").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.v === state.layout))
   );
+  $("listingsSection")?.classList.toggle("is-games", isGames);
   $("listingsSection")?.classList.toggle("is-grid", isGames && state.layout === "grid");
 }
 
@@ -215,6 +216,28 @@ const offersLabel = (g) => {
   return g.offers === g.stores ? stores : `${num(g.offers)} offers<span class="dim"> · ${stores}</span>`;
 };
 
+/** Concise deal tag: savings vs other stores first, else historical drop when sorting by Best deals. */
+function dealBadge(g) {
+  if (g.deal_savings_pct !== null && g.deal_savings_pct !== undefined && g.deal_savings_pct >= 1) {
+    const pct = Math.round(g.deal_savings_pct);
+    const title = g.deal_peer_price
+      ? `Next lowest in-stock store: ${inr(g.deal_peer_price)}`
+      : "Cheaper than other in-stock stores";
+    return `<span class="tag deal" title="${esc(title)}">−${pct}% vs others</span>`;
+  }
+  if (
+    state.sort === "deal" &&
+    !g.at_lowest &&
+    g.history_drop_pct !== null &&
+    g.history_drop_pct !== undefined &&
+    g.history_drop_pct >= 5
+  ) {
+    const pct = Math.round(g.history_drop_pct);
+    return `<span class="tag deal" title="Below its recorded historical high">−${pct}% off high</span>`;
+  }
+  return "";
+}
+
 function gameRowHtml(g) {
   const watching = watchedKeys().has(watchKey(g.game, g.platform));
   const best = {
@@ -238,7 +261,7 @@ function gameRowHtml(g) {
       </div></td>
       ${priceCell(g.best_price, g.lowest_ever, g.at_lowest, "game-price")}
       <td class="game-where"><a href="${safeHref(g.best_url)}" target="_blank" rel="noopener">${esc(g.best_store)}</a>` +
-      `${importBadge(g.ships_from_abroad)}<span class="meta">${tags({ ...best, platform: "" })}</span></td>
+      `${importBadge(g.ships_from_abroad)}<span class="meta">${tags({ ...best, platform: "" })}${dealBadge(g)}</span></td>
       <td class="num game-offers">${offersLabel(g)}</td>
       <td class="game-watch">${watchButton(g.game, g.platform, watching)}</td>
     </tr>`;
@@ -255,6 +278,7 @@ function gameCardHtml(g) {
     (g.best_region && g.best_region !== "IN" ? `<span class="tag">${esc(g.best_region)}</span>` : "");
   const badges =
     (g.platform === "SWITCH2" ? '<span class="tag sw2">Switch 2</span>' : "") +
+    dealBadge(g) +
     (g.at_lowest ? '<span class="tag low">Lowest ever</span>' : "") +
     (!g.best_in_stock ? '<span class="tag oos">Out of stock</span>' : "");
   return `<article class="game-card${g.at_lowest ? " is-lowest" : ""}">
@@ -301,6 +325,7 @@ function countLine(shown, total, games) {
 const MOBILE_SORT_OPTIONS = {
   games: [
     { value: "offers:desc", label: "Sort: Most stores" },
+    { value: "deal:desc", label: "Sort: Best deals" },
     { value: "price:asc", label: "Sort: Price low → high" },
     { value: "price:desc", label: "Sort: Price high → low" },
     { value: "title:asc", label: "Sort: Title A–Z" },
@@ -373,9 +398,10 @@ export async function search(append = false) {
   $("count").innerHTML = countLine(rows.length, data.total, games);
   paintChips();
 
-  const oosAt = games && state.sort === "price"
+  const oosAt = games && (state.sort === "price" || state.sort === "deal")
     ? rows.findIndex((r) => r.best_price !== null && !r.best_in_stock)
     : -1;
+  const oosNote = state.sort === "deal" ? "out of stock below" : "sorted by price again below";
   const more = rows.length < data.total
     ? `<button class="more" id="more">Load ${Math.min(100, data.total - rows.length)} more</button>`
     : "";
@@ -385,7 +411,7 @@ export async function search(append = false) {
     const first = grid ? rows.length - data.rows.length : 0;
     const body = rows.slice(first).map((r, i) =>
       (first + i === oosAt
-        ? `<div class="oos-sep-grid muted"><b>Out of stock everywhere</b> — sorted by price again below</div>`
+        ? `<div class="oos-sep-grid muted"><b>Out of stock everywhere</b> — ${oosNote}</div>`
         : "") + gameCardHtml(r)).join("");
     if (grid) {
       const refocus = document.activeElement && document.activeElement.id === "more";
@@ -422,7 +448,7 @@ export async function search(append = false) {
         // A td, not a th: every th is position:sticky in app.css. Not
         // tr.detail either: collapsing the row above would delete it.
         ? `<tr class="oos-sep"><td colspan="${colsFor(state.view).length}" class="muted">` +
-          `<b>Out of stock everywhere</b> — sorted by price again below</td></tr>`
+          `<b>Out of stock everywhere</b> — ${oosNote}</td></tr>`
         : "") + rowHtml(r)).join("");
 
     if (tbody) {
@@ -523,7 +549,7 @@ export function rerun() {
 
 export function clearFilters() {
   Object.assign(state, BLANK, { region: [], store: [] });
-  if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
+  if (!isValidSort(state.view, state.sort)) {
     state.sort = "price";
     state.dir = "asc";
   }
@@ -558,7 +584,7 @@ export function showGame(game, platform, title) {
   $("view").querySelectorAll("button").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.v === "listings"))
   );
-  if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
+  if (!isValidSort(state.view, state.sort)) {
     state.sort = "price";
     state.dir = "asc";
   }
@@ -589,6 +615,11 @@ export function initCatalog() {
   for (const [containerId, key] of [["storeBoxes", "store"], ["regionBoxes", "region"]]) {
     $(containerId).addEventListener("change", () => {
       state[key] = [...$(containerId).querySelectorAll("input:checked")].map((b) => b.value);
+      // "Most stores" is meaningless once narrowed to specific store(s): auto-switch to Best deals.
+      if (key === "store" && state.view === "games" && state.store.length > 0 && state.sort === "offers") {
+        state.sort = "deal";
+        state.dir = "desc";
+      }
       syncChosen(key);
       rerun();
     });
@@ -661,9 +692,9 @@ export function initCatalog() {
       b.setAttribute("aria-pressed", String(b === button))
     );
     state.view = button.dataset.v;
-    // A sort the other view has no column for would silently fall back on the
+    // A sort the other view has no support for would silently fall back on the
     // server and leave a stale arrow here; reset it visibly instead.
-    if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
+    if (!isValidSort(state.view, state.sort)) {
       state.sort = "price";
       state.dir = "asc";
     }

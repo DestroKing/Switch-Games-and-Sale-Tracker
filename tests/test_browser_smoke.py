@@ -416,19 +416,26 @@ def test_dashboard_smoke_desktop(live_server: str, chromium_browser: Browser) ->
         audit.attach(page)
         _run_core_dashboard_flow(page, live_server, audit)
 
-        # In desktop Grid view, the sort dropdown appears and re-orders cards cleanly.
+        # In desktop Games view (both Table and Grid), the sort dropdown is visible and re-orders cleanly.
         sort_select = page.locator("#mobileSort")
-        expect(sort_select).to_be_hidden()
+        expect(sort_select).to_be_visible()
         page.locator('#layout button[data-v="grid"]').click()
         expect(sort_select).to_be_visible()
         first_card = page.locator("#list .games-grid .game-card-title").first
         expect(first_card).to_contain_text("Zelda")
+        sort_select.select_option("deal:desc")
+        expect(sort_select).to_have_value("deal:desc")
         sort_select.select_option("price:asc")
         expect(first_card).to_contain_text("Hades")
         sort_select.select_option("price:desc")
         expect(first_card).to_contain_text("Xenoblade")
         page.locator('#layout button[data-v="table"]').click()
+        expect(sort_select).to_be_visible()
+        # In desktop Every listing view, column headers handle all sorts so #mobileSort hides.
+        page.locator('#view button[data-v="listings"]').click()
         expect(sort_select).to_be_hidden()
+        page.locator('#view button[data-v="games"]').click()
+        expect(sort_select).to_be_visible()
 
         _assert_no_horizontal_overflow(page)
         audit.assert_clean()
@@ -949,3 +956,87 @@ def test_rarity_radar_page(rarity_cloud_live_server: str, chromium_browser: Brow
         audit.assert_clean(require_main=False)
     finally:
         mobile_ctx.close()
+
+
+def test_best_deals_watchlist_sort_new_badge_and_chart_filter(
+    cloud_live_server: str, chromium_browser: Browser
+) -> None:
+    """Verify Best deals store auto-switch, Watchlist sort & New badge, and Drawer chart store filter."""
+    context = chromium_browser.new_context(viewport={"width": 1280, "height": 800})
+    try:
+        page = context.new_page()
+        audit = _NetworkAudit(cloud_live_server)
+        audit.attach(page)
+
+        page.goto(cloud_live_server, wait_until="networkidle")
+
+        # 1. Selecting a store auto-switches Games sort from Most stores -> Best deals.
+        sort_select = page.locator("#mobileSort")
+        expect(sort_select).to_have_value("offers:desc")
+        page.locator("#storeGroup > summary").click()
+        page.locator('#storeBoxes input[value="playasia"]').check()
+        expect(sort_select).to_have_value("deal:desc")
+        assert "sort=deal" in page.url
+
+        # Reload preserves ?sort=deal&dir=desc.
+        page.reload(wait_until="networkidle")
+        expect(sort_select).to_have_value("deal:desc")
+
+        # Reset filters before testing watchlist & chart.
+        page.locator("#reset").click()
+        expect(sort_select).to_have_value("offers:desc")
+
+        # 2. Watchlist sorting + New badge in Deals / At target.
+        # Seed baseline seen-deals as empty so a newly added at-target watch is marked "New".
+        page.evaluate("() => localStorage.setItem('switch-tracker:watch-seen-deals:v1', '[]')")
+        # Star Zelda and Hades via the table watch buttons.
+        page.locator('#list button.watch[data-game*="zelda"]').first.click()
+        page.locator('#list button.watch[data-game*="hades"]').first.click()
+        expect(page.locator("#watch tbody tr")).to_have_count(2)
+
+        # Sort watchlist by price asc / desc and title asc.
+        watch_sort = page.locator("#watchSort")
+        expect(watch_sort).to_be_visible()
+        watch_sort.select_option("price:asc")
+        expect(page.locator("#watch tbody tr .watch-title").first).to_contain_text("Hades")
+        watch_sort.select_option("price:desc")
+        expect(page.locator("#watch tbody tr .watch-title").first).to_contain_text("Zelda")
+        watch_sort.select_option("title:asc")
+        expect(page.locator("#watch tbody tr .watch-title").first).to_contain_text("Hades")
+
+        # Set target on Zelda above its current price so it hits target and gets marked "New".
+        zelda_target = page.locator('#watch input.target[data-game*="zelda"]')
+        zelda_target.fill("6000")
+        zelda_target.blur()
+        expect(page.locator("#watch .tag.new-deal")).to_have_count(1)
+        expect(page.locator('#watchFilter button[data-wfilter="deals"]')).to_contain_text("1 new")
+        page.locator("#watchMarkSeen").click()
+        expect(page.locator("#watch .tag.new-deal")).to_have_count(0)
+
+        # 3. Price history chart per-store filter in #gameDrawer.
+        page.locator('#watch button.show-game[data-game*="zelda"]').click()
+        dialog = page.locator("dialog#gameDrawer")
+        expect(dialog).to_be_visible()
+        expect(page.locator("#drawerChart svg.history-svg")).to_be_visible()
+        legend_btns = page.locator("#drawerChart button.chart-legend-btn")
+        assert legend_btns.count() >= 2
+        all_btn = page.locator("#drawerChart button[data-chart-all]")
+        expect(all_btn).to_have_attribute("aria-pressed", "true")
+
+        # Click first store to isolate it.
+        legend_btns.first.click()
+        expect(all_btn).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#drawerChart button.chart-legend-btn[aria-pressed='true']")).to_have_count(1)
+        expect(page.locator("#drawerChart .chart-summary")).to_contain_text("1 store")
+
+        # Click All stores to restore full comparison.
+        all_btn.click()
+        expect(all_btn).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#drawerChart .chart-summary")).to_contain_text("stores")
+
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        _assert_no_horizontal_overflow(page)
+        audit.assert_clean()
+    finally:
+        context.close()

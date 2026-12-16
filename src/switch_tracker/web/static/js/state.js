@@ -73,6 +73,13 @@ export const COLS = [
 
 export const colsFor = (view) => (view === "games" ? GAME_COLS : COLS);
 
+/** Sorts that exist in the view's sort dropdown even without a dedicated table column. */
+const EXTRA_SORTS = { games: new Set(["deal"]), listings: new Set() };
+
+export const isValidSort = (view, sort) =>
+  colsFor(view).some((c) => c.sortable && c.key === sort) ||
+  Boolean(EXTRA_SORTS[view]?.has(sort));
+
 /** The filters alone, without sort or paging. Shared by the main table and by
  *  a game's expanded offers, so expanding a row lists exactly the offers its
  *  "Offers" count was computed from. */
@@ -141,11 +148,11 @@ export function readUrl() {
   for (const key of ["store", "region"]) {
     state[key] = (p.get(key) ?? "").split(",").filter(Boolean);
   }
-  if (colsFor(state.view).some((c) => c.sortable && c.key === p.get("sort"))) {
+  if (isValidSort(state.view, p.get("sort"))) {
     state.sort = p.get("sort");
   }
   if (p.get("dir") === "asc" || p.get("dir") === "desc") state.dir = p.get("dir");
-  if (!colsFor(state.view).some((c) => c.sortable && c.key === state.sort)) {
+  if (!isValidSort(state.view, state.sort)) {
     state.sort = "price";
     state.dir = "asc";
   }
