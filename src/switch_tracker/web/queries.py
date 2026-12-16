@@ -340,8 +340,13 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
 #: Whitelisted for the same reason as SORT_COLUMNS: they land in SQL text.
 #: "title" sorts the DISPLAYED title, not the match key -- by key, "The Legend
 #: of Zelda" filed under L and "Pokémon" under "pokemon", neither where a
-#: reader would look. "price" is special-cased in games(); see there.
-GAME_SORT_COLUMNS = {"price": "best_price", "title": "title COLLATE NOCASE", "offers": "offers"}
+#: reader would look. "price" and "deal" are special-cased in games(); see there.
+GAME_SORT_COLUMNS = {
+    "price": "best_price",
+    "title": "title COLLATE NOCASE",
+    "offers": "offers",
+    "deal": "deal",
+}
 
 #: The name a game row shows: the shortest NEW listing title in the group,
 #: pre-owned only when nothing new exists. It used to be the CHEAPEST listing's
@@ -465,31 +470,139 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     if query.domestic_only and (abroad := _abroad()):
         narrow.append(f"AND x.store_id NOT IN ({', '.join('?' * len(abroad))})")
         narrow_params.extend(abroad)
-    history = f"""
-        FROM price_point pp
-        JOIN listing x ON x.id = pp.listing_id
-        JOIN game xg ON xg.id = x.game_id
-        WHERE xg.canonical_title = page.game AND x.platform = page.platform {" ".join(narrow)}
-    """
-    history_params = narrow_params * 3
-    rows = _rows(
-        conn.execute(
-            f"SELECT page.*, {_IMAGE_URL} AS image_url, "
-            f"(SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
-            f"(SELECT MAX(pp.inr_price) {history}) AS highest_ever, "
-            f"(SELECT COUNT(DISTINCT pp.run_id) {history}) AS runs_seen "
-            f"FROM ("
-            f"    SELECT sub.* FROM ({grouped}) AS sub "
-            f"    ORDER BY {in_stock_first}{column} {query.sort_direction()}, game ASC, platform ASC "
-            f"    LIMIT ? OFFSET ?"
-            f") AS page",
-            [*history_params, *params, query.safe_limit(), query.safe_offset()],
+
+    # Cheapest currently buyable offer at any OTHER store (outside the active
+    # store filter when one is set, or any store other than the winning store
+    # otherwise). Respects condition and domestic_only just like history does.
+    peer_narrow: list[str] = []
+    peer_params: list[Any] = []
+    if query.stores:
+        peer_narrow.append(f"AND l.store_id NOT IN ({', '.join('?' * len(query.stores))})")
+        peer_params.extend(query.stores)
+    if query.condition:
+        peer_narrow.append("AND l.condition = ?")
+        peer_params.append(query.condition)
+    if query.domestic_only and (abroad := _abroad()):
+        peer_narrow.append(f"AND l.store_id NOT IN ({', '.join('?' * len(abroad))})")
+        peer_params.extend(abroad)
+
+    def _history_from(outer: str) -> str:
+        return f"""
+            FROM price_point pp
+            JOIN listing x ON x.id = pp.listing_id
+            JOIN game xg ON xg.id = x.game_id
+            WHERE xg.canonical_title = {outer}.game AND x.platform = {outer}.platform {" ".join(narrow)}
+        """
+
+    def _peer_select(outer: str) -> str:
+        other_store = "" if query.stores else f"AND l.store_id != {outer}.best_store_id"
+        return f"""(
+            SELECT MIN(latest.inr_price)
+            FROM listing l
+            JOIN store s ON s.id = l.store_id
+            JOIN game g ON g.id = l.game_id
+            JOIN price_point latest ON latest.id = {_LATEST_ID}
+            WHERE g.canonical_title = {outer}.game
+              AND l.platform = {outer}.platform
+              AND latest.inr_price IS NOT NULL
+              AND latest.inr_price > 0
+              AND {_IN_STOCK}
+              {other_store}
+              {" ".join(peer_narrow)}
+        )"""
+
+    if column == "deal":
+        history = _history_from("sub")
+        peer_subquery = _peer_select("sub")
+        history_params = narrow_params * 3
+        direction = query.sort_direction()
+        price_tie = "ASC" if direction == "DESC" else "DESC"
+        deal_order = (
+            f"best_price IS NULL ASC, best_in_stock DESC, "
+            f"(peer_savings_pct IS NOT NULL) {direction}, "
+            f"COALESCE(peer_savings_pct, 0) {direction}, "
+            f"COALESCE(history_drop_pct, 0) {direction}, "
+            f"at_lowest_flag {direction}, "
+            f"best_price {price_tie}, game ASC, platform ASC"
         )
-    )
+        rows = _rows(
+            conn.execute(
+                f"SELECT page.*, {_IMAGE_URL} AS image_url "
+                f"FROM ("
+                f"    SELECT scored.* FROM ("
+                f"        SELECT enriched.*, "
+                f"               CASE "
+                f"                   WHEN enriched.best_in_stock = 1 "
+                f"                        AND enriched.best_price IS NOT NULL "
+                f"                        AND enriched.best_price > 0 "
+                f"                        AND enriched.peer_price IS NOT NULL "
+                f"                        AND enriched.peer_price > enriched.best_price "
+                f"                   THEN ((enriched.peer_price - enriched.best_price) "
+                f"                         / enriched.peer_price) * 100.0 "
+                f"                   ELSE NULL "
+                f"               END AS peer_savings_pct, "
+                f"               CASE "
+                f"                   WHEN enriched.runs_seen >= 2 "
+                f"                        AND enriched.best_in_stock = 1 "
+                f"                        AND enriched.best_price IS NOT NULL "
+                f"                        AND enriched.best_price > 0 "
+                f"                        AND enriched.highest_ever IS NOT NULL "
+                f"                        AND enriched.highest_ever > enriched.best_price "
+                f"                   THEN ((enriched.highest_ever - enriched.best_price) "
+                f"                         / enriched.highest_ever) * 100.0 "
+                f"                   ELSE NULL "
+                f"               END AS history_drop_pct, "
+                f"               CASE "
+                f"                   WHEN enriched.runs_seen >= 2 "
+                f"                        AND enriched.best_in_stock = 1 "
+                f"                        AND enriched.best_price IS NOT NULL "
+                f"                        AND enriched.lowest_ever IS NOT NULL "
+                f"                        AND enriched.highest_ever IS NOT NULL "
+                f"                        AND enriched.best_price <= enriched.lowest_ever "
+                f"                        AND enriched.highest_ever > enriched.lowest_ever "
+                f"                   THEN 1 ELSE 0 "
+                f"               END AS at_lowest_flag "
+                f"        FROM ("
+                f"            SELECT sub.*, "
+                f"                   {peer_subquery} AS peer_price, "
+                f"                   (SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
+                f"                   (SELECT MAX(pp.inr_price) {history}) AS highest_ever, "
+                f"                   (SELECT COUNT(DISTINCT pp.run_id) {history}) AS runs_seen "
+                f"            FROM ({grouped}) AS sub"
+                f"        ) AS enriched"
+                f"    ) AS scored "
+                f"    ORDER BY {deal_order} "
+                f"    LIMIT ? OFFSET ?"
+                f") AS page",
+                [*peer_params, *history_params, *params, query.safe_limit(), query.safe_offset()],
+            )
+        )
+    else:
+        history = _history_from("page")
+        peer_subquery = _peer_select("page")
+        history_params = narrow_params * 3
+        rows = _rows(
+            conn.execute(
+                f"SELECT page.*, {_IMAGE_URL} AS image_url, "
+                f"{peer_subquery} AS peer_price, "
+                f"(SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
+                f"(SELECT MAX(pp.inr_price) {history}) AS highest_ever, "
+                f"(SELECT COUNT(DISTINCT pp.run_id) {history}) AS runs_seen "
+                f"FROM ("
+                f"    SELECT sub.* FROM ({grouped}) AS sub "
+                f"    ORDER BY {in_stock_first}{column} {query.sort_direction()}, game ASC, platform ASC "
+                f"    LIMIT ? OFFSET ?"
+                f") AS page",
+                [*peer_params, *history_params, *params, query.safe_limit(), query.safe_offset()],
+            )
+        )
     abroad_ids = _abroad_set()
     for row in rows:
         del row["best_rank"]
         best_store_id = row.pop("best_store_id")
+        peer_price = row.pop("peer_price", None)
+        row.pop("peer_savings_pct", None)
+        row.pop("at_lowest_flag", None)
         row["ships_from_abroad"] = best_store_id in abroad_ids
         row["best_in_stock"] = bool(row["best_in_stock"])
         # "At its lowest" only means something with history and a real drop:
@@ -504,6 +617,32 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             and row["best_price"] <= row["lowest_ever"]
             and row["highest_ever"] > row["lowest_ever"]
         )
+        best_price = row["best_price"]
+        if (
+            row["best_in_stock"]
+            and best_price is not None
+            and best_price > 0
+            and peer_price is not None
+            and peer_price > best_price
+        ):
+            row["deal_savings_pct"] = round(((peer_price - best_price) / peer_price) * 100.0, 1)
+            row["deal_peer_price"] = peer_price
+        else:
+            row["deal_savings_pct"] = None
+            row["deal_peer_price"] = None
+
+        highest_ever = row["highest_ever"]
+        if (
+            row["runs_seen"] >= 2
+            and row["best_in_stock"]
+            and best_price is not None
+            and best_price > 0
+            and highest_ever is not None
+            and highest_ever > best_price
+        ):
+            row["history_drop_pct"] = round(((highest_ever - best_price) / highest_ever) * 100.0, 1)
+        else:
+            row["history_drop_pct"] = None
     return {"total": total, "rows": rows, "offset": query.safe_offset(), "limit": query.safe_limit()}
 
 

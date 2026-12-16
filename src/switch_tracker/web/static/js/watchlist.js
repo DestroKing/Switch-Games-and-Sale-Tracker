@@ -3,13 +3,82 @@ import { api } from "./api.js";
 import { ADMIN } from "./state.js";
 
 const LOCAL_STORAGE_KEY = "switch-tracker:watchlist:v1";
+const WATCH_SORT_KEY = "switch-tracker:watch-sort:v1";
+const SEEN_DEALS_KEY = "switch-tracker:watch-seen-deals:v1";
 const MAX_LOCAL_WATCH = 500;
 const LOCAL_EVAL_CONCURRENCY = 8;
+
+const WATCH_SORT_OPTIONS = [
+  { value: "priority", label: "Sort: Actionable first" },
+  { value: "price:asc", label: "Sort: Price low → high" },
+  { value: "price:desc", label: "Sort: Price high → low" },
+  { value: "target:asc", label: "Sort: Closest to target" },
+  { value: "title:asc", label: "Sort: Title A–Z" },
+  { value: "store:asc", label: "Sort: Store A–Z" },
+];
 
 let watched = [];
 const WATCH_PREVIEW = 8;
 let watchExpanded = false;
 let watchDealsOnly = false;
+let watchSort = "priority";
+try {
+  const savedSort = localStorage.getItem(WATCH_SORT_KEY);
+  if (WATCH_SORT_OPTIONS.some((o) => o.value === savedSort)) watchSort = savedSort;
+} catch { /* ignore storage errors */ }
+
+/** Keys already known to be in Deals / At target on the previous visit (null = first visit). */
+let baselineSeenDeals = null;
+let baselineLoaded = false;
+let newDealKeys = new Set();
+
+function loadBaselineSeenDeals() {
+  if (baselineLoaded) return;
+  baselineLoaded = true;
+  try {
+    const raw = localStorage.getItem(SEEN_DEALS_KEY);
+    if (raw === null) {
+      baselineSeenDeals = null;
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    baselineSeenDeals = Array.isArray(parsed) ? new Set(parsed.filter((x) => typeof x === "string")) : new Set();
+  } catch {
+    baselineSeenDeals = null;
+  }
+}
+
+function saveSeenDeals(keys) {
+  try {
+    localStorage.setItem(SEEN_DEALS_KEY, JSON.stringify([...keys]));
+  } catch { /* ignore storage errors */ }
+}
+
+function syncNewDeals(deals) {
+  loadBaselineSeenDeals();
+  const currentKeys = new Set(deals.map((w) => watchKey(w.game, w.platform)));
+  if (baselineSeenDeals === null) {
+    // First visit on this browser: seed baseline with current deals so existing
+    // items aren't all stamped "New", while any game entering deals later is.
+    baselineSeenDeals = new Set(currentKeys);
+    newDealKeys = new Set();
+    saveSeenDeals(currentKeys);
+    return;
+  }
+  newDealKeys = new Set([...currentKeys].filter((k) => !baselineSeenDeals.has(k)));
+  // Keep only currently active deals in storage so a game that leaves Deals and
+  // later drops back in will be highlighted as New again on the next visit.
+  saveSeenDeals(currentKeys);
+}
+
+function markDealsSeen() {
+  const currentKeys = new Set(
+    watched.filter((w) => w.hit || w.best?.at_lowest).map((w) => watchKey(w.game, w.platform))
+  );
+  baselineSeenDeals = new Set(currentKeys);
+  newDealKeys = new Set();
+  saveSeenDeals(currentKeys);
+}
 
 export const watchKey = (game, platform) => `${platform}|${game}`;
 
@@ -102,18 +171,49 @@ function writeLocalItems(items) {
   }
 }
 
-function sortWatched(list) {
-  return list.sort((a, b) => {
+function sortWatched(list, mode = "priority") {
+  const titleOf = (w) => (w.best?.title || w.game).toLowerCase();
+  const storeOf = (w) => (w.best?.best_store || "").toLowerCase();
+  const priceOf = (w) => (w.best?.best_price != null ? Number(w.best.best_price) : null);
+  const inStockOf = (w) => Boolean(w.best?.best_in_stock);
+
+  return [...list].sort((a, b) => {
+    if (mode === "price:asc" || mode === "price:desc") {
+      const aPrice = priceOf(a);
+      const bPrice = priceOf(b);
+      if ((aPrice === null) !== (bPrice === null)) return aPrice === null ? 1 : -1;
+      if (inStockOf(a) !== inStockOf(b)) return inStockOf(a) ? -1 : 1;
+      if (aPrice !== bPrice) return mode === "price:asc" ? aPrice - bPrice : bPrice - aPrice;
+      return titleOf(a).localeCompare(titleOf(b));
+    }
+    if (mode === "title:asc") {
+      return titleOf(a).localeCompare(titleOf(b));
+    }
+    if (mode === "store:asc") {
+      const aStore = storeOf(a);
+      const bStore = storeOf(b);
+      if (!aStore !== !bStore) return aStore ? -1 : 1;
+      const cmp = aStore.localeCompare(bStore);
+      return cmp !== 0 ? cmp : titleOf(a).localeCompare(titleOf(b));
+    }
+    if (mode === "target:asc") {
+      const aGap = a.target != null && priceOf(a) !== null ? priceOf(a) - a.target : null;
+      const bGap = b.target != null && priceOf(b) !== null ? priceOf(b) - b.target : null;
+      if ((aGap === null) !== (bGap === null)) return aGap === null ? 1 : -1;
+      if (inStockOf(a) !== inStockOf(b)) return inStockOf(a) ? -1 : 1;
+      if (aGap !== null && bGap !== null && aGap !== bGap) return aGap - bGap;
+      return titleOf(a).localeCompare(titleOf(b));
+    }
+    // Default ("priority"): newly added deals first, then target hits, lowest ever, in-stock, title.
+    const aNew = newDealKeys.has(watchKey(a.game, a.platform));
+    const bNew = newDealKeys.has(watchKey(b.game, b.platform));
+    if (aNew !== bNew) return aNew ? -1 : 1;
     if (Boolean(a.hit) !== Boolean(b.hit)) return a.hit ? -1 : 1;
     const aLow = Boolean(a.best?.at_lowest);
     const bLow = Boolean(b.best?.at_lowest);
     if (aLow !== bLow) return aLow ? -1 : 1;
-    const aStock = Boolean(a.best?.best_in_stock);
-    const bStock = Boolean(b.best?.best_in_stock);
-    if (aStock !== bStock) return aStock ? -1 : 1;
-    const aTitle = (a.best?.title || a.game).toLowerCase();
-    const bTitle = (b.best?.title || b.game).toLowerCase();
-    return aTitle.localeCompare(bTitle);
+    if (inStockOf(a) !== inStockOf(b)) return inStockOf(a) ? -1 : 1;
+    return titleOf(a).localeCompare(titleOf(b));
   });
 }
 
@@ -199,6 +299,10 @@ export function paintWatch() {
         (active.dataset.shops ? `[data-shops="${CSS.escape(active.dataset.shops)}"]` : "");
     } else if (active.dataset.wfilter) {
       refocus = `#watchFilter button[data-wfilter="${CSS.escape(active.dataset.wfilter)}"]`;
+    } else if (active.id === "watchSort") {
+      refocus = "#watchSort";
+    } else if (active.id === "watchMarkSeen") {
+      refocus = '#watchFilter button[data-wfilter="deals"]';
     } else if (active.id === "watchToggle") {
       refocus = "#watchToggle";
     } else if (active.id === "watchClearFilter") {
@@ -211,6 +315,7 @@ export function paintWatch() {
   const localNotice = $("watchLocalNotice");
 
   if (!watched.length) {
+    syncNewDeals([]);
     if (!ADMIN) {
       if (watchSection) watchSection.classList.add("is-compact-empty");
       if (exportBtn) exportBtn.hidden = true;
@@ -230,15 +335,31 @@ export function paintWatch() {
   }
 
   const deals = watched.filter((w) => w.hit || w.best?.at_lowest);
-  const visible = watchDealsOnly ? deals : watched;
+  syncNewDeals(deals);
+  const sortedWatched = sortWatched(watched, watchSort);
+  const sortedDeals = sortWatched(deals, watchSort);
+  const visible = watchDealsOnly ? sortedDeals : sortedWatched;
   const previewCount = Math.max(WATCH_PREVIEW, visible.filter((w) => w.hit).length);
   const shown = watchExpanded ? visible : visible.slice(0, previewCount);
+
+  const newCount = newDealKeys.size;
+  const dealsLabel = newCount
+    ? `Deals / At target (${deals.length} · ${newCount} new)`
+    : `Deals / At target (${deals.length})`;
+  const sortOptionsHtml = WATCH_SORT_OPTIONS.map(
+    (o) => `<option value="${esc(o.value)}"${o.value === watchSort ? " selected" : ""}>${esc(o.label)}</option>`
+  ).join("");
+  const markSeenBtn = newCount
+    ? `<button type="button" class="quiet watch-mark-seen" id="watchMarkSeen">Mark seen</button>`
+    : "";
 
   const filterBar = `<div class="watch-toolbar">
     <div class="seg mini" id="watchFilter" role="group" aria-label="Filter watchlist">
       <button type="button" data-wfilter="all" aria-pressed="${!watchDealsOnly}">All (${watched.length})</button>
-      <button type="button" data-wfilter="deals" aria-pressed="${watchDealsOnly}">Deals / At target (${deals.length})</button>
+      <button type="button" data-wfilter="deals" aria-pressed="${watchDealsOnly}">${esc(dealsLabel)}</button>
     </div>
+    <select id="watchSort" class="watch-sort" aria-label="Sort watchlist">${sortOptionsHtml}</select>
+    ${markSeenBtn}
   </div>`;
 
   if (!visible.length) {
@@ -266,11 +387,13 @@ export function paintWatch() {
       const priceHtml = b
         ? priceCell(b.best_price, b.lowest_ever, b.at_lowest, "watch-price")
         : '<td class="num price watch-price">—</td>';
+      const isNewDeal = newDealKeys.has(watchKey(w.game, w.platform));
       return `<tr class="${w.hit ? "is-deal" : ""}">
         <td class="title-cell watch-title"><div class="clamp"><button type="button" class="linkish name show-game"
              data-game="${esc(key)}" data-platform="${esc(w.platform)}" data-title="${esc(title)}"
              title="View price history and every offer for this game">${esc(title)}</button><span class="meta">${
           w.platform === "SWITCH2" ? '<span class="tag sw2">Switch 2</span>' : ""}${
+          isNewDeal ? '<span class="tag new-deal" title="Newly entered Deals / At target since your last visit">New</span>' : ""}${
           w.hit ? '<span class="status ok">at target</span>' : ""}</span></div></td>
         ${priceHtml}
         <td class="watch-where">${b ? `<a href="${safeHref(b.best_url)}" target="_blank" rel="noopener">${esc(b.best_store)}</a>` +
@@ -388,7 +511,6 @@ export async function saveWatch(game, platform, target, condition, shops) {
   const curIdx = watched.findIndex((w) => w.game === game && w.platform === platform);
   if (curIdx < 0) return;
   watched[curIdx] = evaluated;
-  sortWatched(watched);
   paintWatch();
 }
 
@@ -477,6 +599,17 @@ function notifyNewHits(hits) {
 
 export function initWatchlist({ onOpenDrawer }) {
   $("watch").addEventListener("change", async (e) => {
+    const sortSelect = e.target.closest("#watchSort");
+    if (sortSelect) {
+      const next = sortSelect.value;
+      if (WATCH_SORT_OPTIONS.some((o) => o.value === next)) {
+        watchSort = next;
+        try { localStorage.setItem(WATCH_SORT_KEY, watchSort); } catch { /* ignore */ }
+        paintWatch();
+      }
+      return;
+    }
+
     const input = e.target.closest("input.target");
     if (!input) return;
     // A number field reports "" for text it cannot parse ("4,500", "4k"), which
@@ -539,6 +672,12 @@ export function initWatchlist({ onOpenDrawer }) {
         watchExpanded = false;
         paintWatch();
       }
+      return;
+    }
+
+    if (e.target.closest("#watchMarkSeen")) {
+      markDealsSeen();
+      paintWatch();
       return;
     }
 

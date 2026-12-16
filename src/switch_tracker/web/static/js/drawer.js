@@ -17,6 +17,8 @@ const SERIES_COLORS = [
 
 let drawerSeq = 0;
 let currentGame = null;
+let currentChartSeries = [];
+let selectedChartKeys = null; // null = all stores visible; Set<string> = filtered subset
 let returnFocusEl = null;
 let onFilterInTableCb = null;
 
@@ -58,11 +60,18 @@ function buildSeries(points) {
 }
 
 /** Vanilla SVG multi-store price history chart (zero dependencies). */
-function renderHistoryChart(rawPoints, title) {
-  const series = buildSeries(Array.isArray(rawPoints) ? rawPoints : []);
-  if (!series.length) {
+function renderHistoryChart(allSeries, title) {
+  if (!allSeries.length) {
     return `<div class="drawer-empty">No rupee price history recorded yet for this game.</div>`;
   }
+
+  // Assign stable color index per series so toggling filters never shifts line colors.
+  const indexed = allSeries.map((s, idx) => ({ ...s, colorIdx: idx % SERIES_COLORS.length }));
+  const isFiltered = selectedChartKeys !== null && selectedChartKeys.size > 0;
+  const visible = isFiltered
+    ? indexed.filter((s) => selectedChartKeys.has(String(s.key)))
+    : indexed;
+  const series = visible.length ? visible : indexed;
 
   const allPts = series.flatMap((s) => s.points);
   const storeCount = new Set(series.map((s) => s.store)).size;
@@ -78,12 +87,42 @@ function renderHistoryChart(rawPoints, title) {
     `${storeCount === 1 ? "store" : "stores"} (${num(allPts.length)} ` +
     `${allPts.length === 1 ? "point" : "points"}).`;
 
+  const canFilter = indexed.length > 1;
+  const filterControls = canFilter
+    ? `<div class="chart-filter-bar" role="group" aria-label="Filter chart by store">` +
+      `<button type="button" class="chart-filter-all" data-chart-all="1" aria-pressed="${!isFiltered}">All stores (${indexed.length})</button>` +
+      `<span class="chart-filter-hint muted">Click a store below to isolate or compare</span>` +
+      `</div>`
+    : "";
+
+  const legendHtml = indexed.map((s) => {
+    const last = s.points[s.points.length - 1];
+    const active = !isFiltered || selectedChartKeys.has(String(s.key));
+    const swatchCls = `legend-swatch series-${s.colorIdx}${s.abroad ? " is-import" : ""}`;
+    const cond = s.condition === "PRE_OWNED" ? ' <span class="muted">(used)</span>' : "";
+    if (!canFilter) {
+      return `<li class="chart-legend-item">` +
+        `<span class="${swatchCls}" aria-hidden="true"></span>` +
+        `<span class="legend-name">${esc(s.store)}${cond}${importBadge(s.abroad)}</span>` +
+        `<span class="legend-price">${inr(last.price)}</span>` +
+        `</li>`;
+    }
+    return `<li class="chart-legend-item">` +
+      `<button type="button" class="chart-legend-btn${active ? " is-active" : " is-dim"}" ` +
+      `data-series-key="${esc(String(s.key))}" aria-pressed="${isFiltered ? active : false}">` +
+      `<span class="${swatchCls}" aria-hidden="true"></span>` +
+      `<span class="legend-name">${esc(s.store)}${cond}${importBadge(s.abroad)}</span>` +
+      `<span class="legend-price">${inr(last.price)}</span>` +
+      `</button></li>`;
+  }).join("");
+
   if (allPts.length === 1) {
     const only = series[0];
     const pt = only.points[0];
-    return `<p class="chart-summary">${esc(summaryText)}</p>` +
+    return `${filterControls}<p class="chart-summary">${esc(summaryText)}</p>` +
       `<div class="drawer-empty">One price recorded so far: <b>${inr(pt.price)}</b> at ` +
-      `${esc(only.store)} on ${esc(fmtDate(pt.captured_at))}. A trend line appears after the next collection.</div>`;
+      `${esc(only.store)} on ${esc(fmtDate(pt.captured_at))}. A trend line appears after the next collection.</div>` +
+      (canFilter ? `<ul class="chart-legend" aria-label="Stores in price chart">${legendHtml}</ul>` : "");
   }
 
   const W = 580;
@@ -117,8 +156,8 @@ function renderHistoryChart(rawPoints, title) {
     : `<text class="chart-axis" x="${(padL + plotW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(startLabel)}</text>`;
 
   // Store polylines + points (styled via .series-0..7 CSS vars so light & dark themes match)
-  const linesSvg = series.map((s, idx) => {
-    const seriesCls = `series-${idx % SERIES_COLORS.length}`;
+  const linesSvg = series.map((s) => {
+    const seriesCls = `series-${s.colorIdx}`;
     const dash = s.abroad ? ' stroke-dasharray="5 3"' : "";
     const coords = s.points.map((p) => `${xFor(p.ts).toFixed(1)},${yFor(p.price).toFixed(1)}`).join(" ");
     const poly = s.points.length > 1
@@ -137,23 +176,12 @@ function renderHistoryChart(rawPoints, title) {
     return `<g class="chart-series">${poly}${dots}</g>`;
   }).join("");
 
-  const legendHtml = series.map((s, idx) => {
-    const last = s.points[s.points.length - 1];
-    const swatchCls = `legend-swatch series-${idx % SERIES_COLORS.length}${s.abroad ? " is-import" : ""}`;
-    const cond = s.condition === "PRE_OWNED" ? ' <span class="muted">(used)</span>' : "";
-    return `<li class="chart-legend-item">` +
-      `<span class="${swatchCls}" aria-hidden="true"></span>` +
-      `<span class="legend-name">${esc(s.store)}${cond}${importBadge(s.abroad)}</span>` +
-      `<span class="legend-price">${inr(last.price)}</span>` +
-      `</li>`;
-  }).join("");
-
   const hasImport = series.some((s) => s.abroad);
   const styleNote = hasImport
     ? `<span class="chart-style-note">Solid: India · Dashed: Import</span>`
     : "";
 
-  return `<div class="chart-meta">
+  return `${filterControls}<div class="chart-meta">
       <p class="chart-summary">${esc(summaryText)}</p>
       ${styleNote}
     </div>
@@ -215,6 +243,8 @@ export async function openDrawer({
 
   const seq = ++drawerSeq;
   currentGame = { game, platform, title };
+  currentChartSeries = [];
+  selectedChartKeys = null;
   returnFocusEl = triggerEl || document.activeElement;
 
   const watching = watchedKeys().has(watchKey(game, platform));
@@ -270,7 +300,9 @@ export async function openDrawer({
   if (seq !== drawerSeq) return;
 
   if (historyRes.status === "fulfilled") {
-    $("drawerChart").innerHTML = renderHistoryChart(historyRes.value, title);
+    currentChartSeries = buildSeries(Array.isArray(historyRes.value) ? historyRes.value : []);
+    selectedChartKeys = null;
+    $("drawerChart").innerHTML = renderHistoryChart(currentChartSeries, title);
   } else {
     $("drawerChart").innerHTML =
       `<div class="notice error" role="alert"><div><b>Could not load price history.</b> ` +
@@ -314,6 +346,35 @@ export function initDrawer({ onFilterInTable }) {
       returnFocusEl = null; // Intentional navigation to table
       dialog.close();
       onFilterInTableCb(game, platform, title);
+      return;
+    }
+    const allChartBtn = e.target.closest("button[data-chart-all]");
+    if (allChartBtn && currentGame) {
+      selectedChartKeys = null;
+      $("drawerChart").innerHTML = renderHistoryChart(currentChartSeries, currentGame.title);
+      $("drawerChart").querySelector("button[data-chart-all]")?.focus({ preventScroll: true });
+      return;
+    }
+    const seriesBtn = e.target.closest("button[data-series-key]");
+    if (seriesBtn && currentGame) {
+      const key = seriesBtn.dataset.seriesKey;
+      if (selectedChartKeys === null) {
+        selectedChartKeys = new Set([key]);
+      } else if (selectedChartKeys.has(key)) {
+        selectedChartKeys.delete(key);
+        if (selectedChartKeys.size === 0 || selectedChartKeys.size === currentChartSeries.length) {
+          selectedChartKeys = null;
+        }
+      } else {
+        selectedChartKeys.add(key);
+        if (selectedChartKeys.size === currentChartSeries.length) {
+          selectedChartKeys = null;
+        }
+      }
+      $("drawerChart").innerHTML = renderHistoryChart(currentChartSeries, currentGame.title);
+      $("drawerChart")
+        .querySelector(`button[data-series-key="${CSS.escape(key)}"]`)
+        ?.focus({ preventScroll: true });
       return;
     }
   });

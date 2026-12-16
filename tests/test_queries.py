@@ -188,6 +188,174 @@ class TestGames:
         assert {r["id"] for r in result["rows"]} == {1, 2, 3}
 
 
+class TestBestDealsSort:
+    """sort='deal' ranks competitor savings first, then historical drops, keeping in-stock ahead of OOS."""
+
+    def test_store_filter_ranks_competitor_savings_then_history_drop_then_oos(self, conn) -> None:
+        d1, d2 = _days_ago(2), _days_ago(1)
+        # Game A: Amazon ₹3,500 vs NI ₹5,000 -> 30% below competitor
+        add_listing(conn, 1, "amazon", "Alpha Adventure")
+        add_listing(conn, 2, "nistore", "Alpha Adventure")
+        add_price(conn, 1, 1, 3500, at=d2)
+        add_price(conn, 2, 1, 5000, at=d2)
+
+        # Game B: Amazon ₹4,500 vs NI ₹5,000 -> 10% below competitor
+        add_listing(conn, 3, "amazon", "Beta Quest")
+        add_listing(conn, 4, "nistore", "Beta Quest")
+        add_price(conn, 3, 1, 4500, at=d2)
+        add_price(conn, 4, 1, 5000, at=d2)
+
+        # Game C: Amazon exclusive, dropped from ₹5,000 -> ₹3,000 (40% historical drop, at lowest)
+        add_listing(conn, 5, "amazon", "Gamma Tactics")
+        add_price(conn, 5, 1, 5000, at=d1)
+        add_price(conn, 5, 2, 3000, at=d2)
+
+        # Game D: Amazon ₹5,500 vs NI ₹4,000 (more expensive than competitor, no history drop)
+        add_listing(conn, 6, "amazon", "Delta Drift")
+        add_listing(conn, 7, "nistore", "Delta Drift")
+        add_price(conn, 6, 1, 5500, at=d2)
+        add_price(conn, 7, 1, 4000, at=d2)
+
+        # Game E: Amazon out of stock (even though cheap vs NI)
+        add_listing(conn, 8, "amazon", "Epsilon Edge")
+        add_listing(conn, 9, "nistore", "Epsilon Edge")
+        add_price(conn, 8, 1, 1000, at=d2, in_stock=0)
+        add_price(conn, 9, 1, 5000, at=d2, in_stock=1)
+
+        matcher.rematch(conn)
+
+        rows = queries.games(
+            conn,
+            queries.ListingQuery(stores=("amazon",), sort="deal", direction="desc"),
+        )["rows"]
+        assert [r["game"] for r in rows] == [
+            "alpha adventure",
+            "beta quest",
+            "gamma tactics",
+            "delta drift",
+            "epsilon edge",
+        ]
+        assert rows[0]["deal_savings_pct"] == pytest.approx(30.0, abs=0.1)
+        assert rows[1]["deal_savings_pct"] == pytest.approx(10.0, abs=0.1)
+        assert rows[2]["deal_savings_pct"] is None
+        assert rows[2]["history_drop_pct"] == pytest.approx(40.0, abs=0.1)
+        assert rows[3]["deal_savings_pct"] is None
+        assert rows[4]["best_in_stock"] is False
+        assert rows[4]["deal_savings_pct"] is None
+
+    def test_all_stores_deal_sort_compares_winner_against_next_store(self, conn) -> None:
+        d1, d2 = _days_ago(2), _days_ago(1)
+        # Game 1: cheapest store ₹3,000 vs next store ₹4,000 -> 25% savings
+        add_listing(conn, 1, "amazon", "One Piece")
+        add_listing(conn, 2, "nistore", "One Piece")
+        add_price(conn, 1, 1, 3000, at=d2)
+        add_price(conn, 2, 1, 4000, at=d2)
+
+        # Game 2: single-store historical drop of 50%
+        add_listing(conn, 3, "nistore", "Two Worlds")
+        add_price(conn, 3, 1, 4000, at=d1)
+        add_price(conn, 3, 2, 2000, at=d2)
+
+        # Game 3: flat single-store listing
+        add_listing(conn, 4, "nistore", "Three Houses")
+        add_price(conn, 4, 1, 3500, at=d1)
+        add_price(conn, 4, 2, 3500, at=d2)
+
+        matcher.rematch(conn)
+
+        rows = queries.games(conn, queries.ListingQuery(sort="deal", direction="desc"))["rows"]
+        assert [r["game"] for r in rows] == ["one piece", "two worlds", "three houses"]
+        assert rows[0]["deal_savings_pct"] == pytest.approx(25.0, abs=0.1)
+        assert rows[1]["history_drop_pct"] == pytest.approx(50.0, abs=0.1)
+
+    def test_respects_condition_and_domestic_filters_for_peer_comparison(self, conn) -> None:
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://pa.com','BROWSER','USD',2,1)")
+        recent = _days_ago(1)
+        # Amazon NEW ₹4,000, NI PRE_OWNED ₹2,500, Play-Asia NEW ₹6,000
+        add_listing(conn, 1, "amazon", "Zelda Skyward", condition="NEW")
+        add_listing(conn, 2, "nistore", "Zelda Skyward (Used)", condition="PRE_OWNED")
+        add_listing(conn, 3, "playasia", "Zelda Skyward", condition="NEW")
+        add_price(conn, 1, 1, 4000, at=recent)
+        add_price(conn, 2, 1, 2500, at=recent)
+        add_price(conn, 3, 1, 6000, at=recent)
+        matcher.rematch(conn)
+
+        # With condition=NEW (all shops), peer is Play-Asia NEW ₹6,000 -> 33.3% savings
+        new_all = queries.games(
+            conn, queries.ListingQuery(stores=("amazon",), condition="NEW", sort="deal", direction="desc")
+        )["rows"][0]
+        assert new_all["deal_savings_pct"] == pytest.approx(33.3, abs=0.1)
+
+        # With condition=NEW + domestic_only=True, Play-Asia is excluded -> no NEW domestic peer
+        new_india = queries.games(
+            conn,
+            queries.ListingQuery(
+                stores=("amazon",), condition="NEW", domestic_only=True, sort="deal", direction="desc"
+            ),
+        )["rows"][0]
+        assert new_india["deal_savings_pct"] is None
+
+    def test_unpriced_games_sort_last_under_deal_sort(self, conn) -> None:
+        recent = _days_ago(1)
+        add_listing(conn, 1, "amazon", "Priced Quest")
+        add_price(conn, 1, 1, 4000, at=recent)
+        add_listing(conn, 2, "amazon", "Unpriced Quest")
+        conn.execute(
+            "INSERT INTO price_point (listing_id, run_id, captured_at, native_currency, native_price, "
+            "inr_price, in_stock) VALUES (2, 1, ?, 'USD', 59.99, NULL, 1)",
+            (recent,),
+        )
+        matcher.rematch(conn)
+
+        rows = queries.games(conn, queries.ListingQuery(stores=("amazon",), sort="deal", direction="desc"))[
+            "rows"
+        ]
+        assert [r["game"] for r in rows] == ["priced quest", "unpriced quest"]
+
+    def test_peer_comparison_ignores_zero_price_and_excludes_all_selected_stores(self, conn) -> None:
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://pa.com','BROWSER','USD',2,1)")
+        conn.execute("INSERT INTO store VALUES ('mx2','MX2','https://mx2.in','WOOCOMMERCE','INR',2,1)")
+        recent = _days_ago(1)
+        # Selected stores: amazon (₹4,000) and nistore (₹4,500)
+        # Other stores: mx2 (₹0 bogus price), playasia (₹5,000 valid peer)
+        add_listing(conn, 1, "amazon", "Mario Odyssey")
+        add_listing(conn, 2, "nistore", "Mario Odyssey")
+        add_listing(conn, 3, "mx2", "Mario Odyssey")
+        add_listing(conn, 4, "playasia", "Mario Odyssey")
+        add_price(conn, 1, 1, 4000, at=recent)
+        add_price(conn, 2, 1, 4500, at=recent)
+        add_price(conn, 3, 1, 0, at=recent)
+        add_price(conn, 4, 1, 5000, at=recent)
+        matcher.rematch(conn)
+
+        row = queries.games(
+            conn,
+            queries.ListingQuery(stores=("amazon", "nistore"), sort="deal", direction="desc"),
+        )["rows"][0]
+        # Must ignore mx2's ₹0 and nistore (in selected set), comparing against playasia's ₹5,000 -> 20%
+        assert row["deal_peer_price"] == 5000
+        assert row["deal_savings_pct"] == pytest.approx(20.0, abs=0.1)
+
+    def test_deal_sort_ascending_keeps_in_stock_ahead_of_out_of_stock(self, conn) -> None:
+        recent = _days_ago(1)
+        add_listing(conn, 1, "amazon", "Best Deal")
+        add_listing(conn, 2, "nistore", "Best Deal")
+        add_price(conn, 1, 1, 3000, at=recent)
+        add_price(conn, 2, 1, 5000, at=recent)
+
+        add_listing(conn, 3, "amazon", "No Discount")
+        add_price(conn, 3, 1, 4000, at=recent)
+
+        add_listing(conn, 4, "amazon", "Sold Out")
+        add_price(conn, 4, 1, 1000, at=recent, in_stock=0)
+        matcher.rematch(conn)
+
+        rows = queries.games(conn, queries.ListingQuery(stores=("amazon",), sort="deal", direction="asc"))[
+            "rows"
+        ]
+        assert [r["game"] for r in rows] == ["no discount", "best deal", "sold out"]
+
+
 class TestLowestEver:
     def test_reports_the_lowest_price_ever_recorded_across_stores_and_runs(self, shelf) -> None:
         add_price(shelf, 1, 2, 3499, at=_days_ago(1))  # NI dipped to 3,499 once...
