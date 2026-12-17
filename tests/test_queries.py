@@ -187,6 +187,96 @@ class TestGames:
         result = queries.listings(shelf, queries.ListingQuery(game="metroid prime 4 beyond"))
         assert {r["id"] for r in result["rows"]} == {1, 2, 3}
 
+    def test_best_offer_ranks_import_stores_by_landed_price_including_customs(self, conn) -> None:
+        """An import store only wins best_store when cheaper AFTER +30.98% customs."""
+        conn.execute(
+            "INSERT INTO store VALUES ('videogamesplus','VideoGamesPlus','https://videogamesplus.ca','SHOPIFY','CAD',2,1)"
+        )
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://pa.com','BROWSER','USD',2,1)")
+        recent = _days_ago(1)
+
+        # Steelbook: VGP ₹3,825 (~₹5,010 landed) vs local ₹4,799 -> local store must win.
+        add_listing(
+            conn,
+            1,
+            "videogamesplus",
+            "Metaphor ReFantazio Steelbook Edition",
+            platform="SWITCH2",
+            region="US",
+        )
+        add_listing(
+            conn, 2, "nistore", "Metaphor ReFantazio Steelbook Edition", platform="SWITCH2", region="IN"
+        )
+        add_price(conn, 1, 1, 3825, at=recent)
+        add_price(conn, 2, 1, 4799, at=recent)
+
+        # Standard: Play-Asia ₹2,590 (~₹3,392 landed) vs local ₹4,799 -> import genuinely wins.
+        add_listing(conn, 3, "playasia", "Metaphor ReFantazio", platform="SWITCH2", region="JP")
+        add_listing(conn, 4, "nistore", "Metaphor ReFantazio", platform="SWITCH2", region="IN")
+        add_price(conn, 3, 1, 2590, at=recent)
+        add_price(conn, 4, 1, 4799, at=recent)
+        matcher.rematch(conn)
+
+        rows = {r["game"]: r for r in queries.games(conn, queries.ListingQuery())["rows"]}
+        steelbook = rows["metaphor refantazio steelbook"]
+        assert (steelbook["best_store"], steelbook["best_price"], steelbook["ships_from_abroad"]) == (
+            "NI Store",
+            4799,
+            False,
+        )
+        assert steelbook["landed_price"] is None
+        assert steelbook["lowest_ever"] == pytest.approx(4799)
+
+        standard = rows["metaphor refantazio"]
+        assert (standard["best_store"], standard["best_price"], standard["ships_from_abroad"]) == (
+            "Play-Asia",
+            2590,
+            True,
+        )
+        assert standard["landed_price"] == round(2590 * queries.IMPORT_CUSTOMS_MULTIPLIER)
+
+    def test_price_sort_orders_games_by_landed_price(self, conn) -> None:
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://pa.com','BROWSER','USD',2,1)")
+        recent = _days_ago(1)
+        # Game A: Play-Asia ₹3,500 (~₹4,584 landed); Game B: Amazon ₹4,200.
+        add_listing(conn, 1, "playasia", "Import Expensive After Duty")
+        add_listing(conn, 2, "amazon", "Local Cheaper")
+        add_price(conn, 1, 1, 3500, at=recent)
+        add_price(conn, 2, 1, 4200, at=recent)
+        matcher.rematch(conn)
+
+        asc = [
+            r["title"]
+            for r in queries.games(conn, queries.ListingQuery(sort="price", direction="asc"))["rows"]
+        ]
+        desc = [
+            r["title"]
+            for r in queries.games(conn, queries.ListingQuery(sort="price", direction="desc"))["rows"]
+        ]
+        assert asc == ["Local Cheaper", "Import Expensive After Duty"]
+        assert desc == ["Import Expensive After Duty", "Local Cheaper"]
+
+    def test_at_lowest_and_deal_sort_use_landed_history_for_imports(self, conn) -> None:
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://pa.com','BROWSER','USD',2,1)")
+        d1, d2 = _days_ago(2), _days_ago(1)
+        # Play-Asia dropped from ₹3,000 (~₹3,929 landed) to ₹2,500 (~₹3,275 landed),
+        # then rose to ₹2,700 (~₹3,536 landed).
+        add_listing(conn, 1, "playasia", "Import History Game", region="JP")
+        add_price(conn, 1, 1, 3000, at=d1)
+        add_price(conn, 1, 2, 2500, at=d2)
+        matcher.rematch(conn)
+
+        at_low = queries.games(conn, queries.ListingQuery(sort="deal", direction="desc"))["rows"][0]
+        assert at_low["at_lowest"] is True
+        assert at_low["lowest_ever"] == pytest.approx(2500 * queries.IMPORT_CUSTOMS_MULTIPLIER)
+        assert at_low["history_drop_pct"] == pytest.approx(((3000 - 2500) / 3000) * 100.0, abs=0.1)
+
+        # Price goes up slightly to ₹2,700 (~₹3,536 landed): no longer at_lowest.
+        add_price(conn, 1, 3, 2700, at=_days_ago(0))
+        not_low = queries.games(conn, queries.ListingQuery(sort="deal", direction="desc"))["rows"][0]
+        assert not_low["at_lowest"] is False
+        assert not_low["lowest_ever"] == pytest.approx(2500 * queries.IMPORT_CUSTOMS_MULTIPLIER)
+
 
 class TestBestDealsSort:
     """sort='deal' ranks competitor savings first, then historical drops, keeping in-stock ahead of OOS."""
@@ -629,18 +719,19 @@ class TestWatchStatus:
         }
 
     def test_india_only_ignores_an_import_for_best_price_alert_and_lowest_ever(self, shelf) -> None:
-        """Play-Asia's rupee price is before customs and shipping (~30%): cheapest on
-        paper, not in fact. A watch set to Indian shops only must not see it."""
+        """Even when an import is cheaper after customs, an Indian-shops-only watch
+        must ignore it for best price, target alert, and lowest-ever."""
         shelf.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://p','BROWSER','INR',1,1)")
         add_listing(shelf, 9, "playasia", "NSW™, NSW2™ Metroid Prime 4: Beyond (Asia)", region="ASIA_EN")
-        add_price(shelf, 9, 1, 3500, at=_days_ago(1))
+        # ₹2,900 -> ~₹3,798 landed (< Amazon ₹4,499 and <= ₹4,000 target)
+        add_price(shelf, 9, 1, 2900, at=_days_ago(1))
         matcher.rematch(shelf)
         item = {"game": "metroid prime 4 beyond", "platform": "SWITCH", "target": 4000}
         [every] = queries.watch_status(shelf, [{**item, "shops": "ALL"}])
         [india] = queries.watch_status(shelf, [{**item, "shops": "INDIA"}])
         assert (every["best"]["best_store"], every["best"]["best_price"], every["hit"]) == (
             "Play-Asia",
-            3500,
+            2900,
             True,
         )
         assert (india["best"]["best_store"], india["best"]["best_price"], india["hit"]) == (
@@ -648,7 +739,29 @@ class TestWatchStatus:
             4499,
             False,
         )
-        assert india["best"]["lowest_ever"] != 3500
+        assert india["best"]["lowest_ever"] == 3999
+
+    def test_watch_status_uses_landed_price_for_import_best_and_target_hit(self, shelf) -> None:
+        """An import at ₹3,500 (~₹4,584 landed) must not beat Amazon ₹4,499 or hit a ₹4,000 target;
+        an import-only game at ₹3,200 (~₹4,191 landed) also must not hit a ₹4,000 target."""
+        shelf.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://p','BROWSER','USD',1,1)")
+        recent = _days_ago(1)
+        add_listing(shelf, 9, "playasia", "NSW™, NSW2™ Metroid Prime 4: Beyond (Asia)", region="ASIA_EN")
+        add_price(shelf, 9, 1, 3500, at=recent)
+        add_listing(shelf, 10, "playasia", "Import Only Title", region="JP")
+        add_price(shelf, 10, 1, 3200, at=recent)
+        matcher.rematch(shelf)
+
+        items = [
+            {"game": "metroid prime 4 beyond", "platform": "SWITCH", "target": 4000, "shops": "ALL"},
+            {"game": "import only title", "platform": "SWITCH", "target": 4000, "shops": "ALL"},
+        ]
+        by_game = {r["game"]: r for r in queries.watch_status(shelf, items)}
+        assert by_game["metroid prime 4 beyond"]["best"]["best_store"] == "Amazon"
+        assert by_game["metroid prime 4 beyond"]["best"]["best_price"] == 4499
+        assert by_game["metroid prime 4 beyond"]["hit"] is False
+        assert by_game["import only title"]["best"]["best_store"] == "Play-Asia"
+        assert by_game["import only title"]["hit"] is False
 
     def test_a_game_with_no_offers_left_reports_none_rather_than_vanishing(self, shelf) -> None:
         [status] = queries.watch_status(shelf, [{"game": "gone", "platform": "SWITCH", "target": 1}])
@@ -847,6 +960,33 @@ class TestListings:
         result = queries.listings(conn, queries.ListingQuery(sort="; DROP TABLE listing"))
         assert result["total"] == 3
         assert conn.execute("SELECT COUNT(*) c FROM listing").fetchone()["c"] == 3
+
+    def test_price_sort_orders_import_listings_by_landed_price(self, conn) -> None:
+        """Store offers (e.g. inside the game drawer) sort imports by landed cost (+30.98%)."""
+        conn.execute(
+            "INSERT INTO store VALUES ('videogamesplus','VideoGamesPlus','https://videogamesplus.ca','SHOPIFY','CAD',2,1)"
+        )
+        conn.execute("INSERT INTO store VALUES ('playasia','Play-Asia','https://pa.com','BROWSER','USD',2,1)")
+        recent = _days_ago(1)
+        add_listing(conn, 10, "videogamesplus", "Metaphor Steelbook", region="US")
+        add_listing(conn, 11, "nistore", "Metaphor Steelbook", region="IN")
+        add_listing(conn, 12, "playasia", "Metaphor Steelbook", region="US")
+        add_listing(conn, 13, "amazon", "Metaphor Steelbook", region="IN")
+        add_price(conn, 10, 1, 3825, at=recent)  # ~₹5,010 landed
+        add_price(conn, 11, 1, 4799, at=recent)  # ₹4,799
+        add_price(conn, 12, 1, 5660, at=recent)  # ~₹7,413 landed
+        add_price(conn, 13, 1, 6999, at=recent)  # ₹6,999
+        matcher.rematch(conn)
+
+        result = queries.listings(
+            conn, queries.ListingQuery(game="metaphor steelbook", sort="price", direction="asc")
+        )
+        assert [r["store"] for r in result["rows"]] == [
+            "NI Store",
+            "VideoGamesPlus",
+            "Amazon",
+            "Play-Asia",
+        ]
 
 
 class TestMovers:

@@ -1,5 +1,5 @@
 import {
-  $, esc, safeHref, num, inr, fmtDate, skeleton, importBadge, landedNote, tags, priceCell, gameThumb,
+  $, esc, safeHref, num, inr, fmtDate, skeleton, importBadge, hasLowerHistory, landedNote, tags, priceCell, gameThumb,
 } from "./dom.js";
 import { api } from "./api.js";
 import {
@@ -271,8 +271,7 @@ function gameRowHtml(g) {
 
 function gameCardHtml(g) {
   const watching = watchedKeys().has(watchKey(g.game, g.platform));
-  const lowestNote = !g.at_lowest && g.lowest_ever !== null && g.lowest_ever !== undefined &&
-    g.best_price !== null && g.lowest_ever < g.best_price
+  const lowestNote = !g.at_lowest && hasLowerHistory(g.lowest_ever, g.best_price, g.ships_from_abroad, g.landed_price)
     ? `<span class="game-card-lowest">lowest ${inr(g.lowest_ever)}</span>`
     : "";
   const extraTags =

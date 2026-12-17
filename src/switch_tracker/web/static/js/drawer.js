@@ -1,5 +1,5 @@
 import {
-  $, esc, safeHref, safeImg, num, inr, fmtDate, skeleton, importBadge, landedNote, tags, gameThumb,
+  $, esc, safeHref, safeImg, num, inr, fmtDate, skeleton, importBadge, hasLowerHistory, landedNote, tags, gameThumb,
 } from "./dom.js";
 import { api } from "./api.js";
 import { watchedKeys, watchKey, watchButton, saveWatch, dropWatch, syncWatchButtons } from "./watchlist.js";
@@ -265,7 +265,7 @@ export async function openDrawer({
       (landedHtml ? ` <span class="drawer-landed">${landedHtml}</span>` : "") +
       (atLowest
         ? ' <span class="tag low">lowest ever</span>'
-        : lowestEver !== null && lowestEver !== undefined && lowestEver < bestPrice
+        : hasLowerHistory(lowestEver, bestPrice, shipsFromAbroad, landedPrice)
           ? ` <span class="muted">lowest ${inr(lowestEver)}</span>`
           : "")
     : '<span class="muted">Price unavailable</span>';
