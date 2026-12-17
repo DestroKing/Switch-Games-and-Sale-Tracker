@@ -48,6 +48,16 @@ export function landedNote(price, abroad, precomputed = null) {
     : "";
 }
 
+/** True when recorded lowest_ever is strictly below the current effective (landed) price. */
+export function hasLowerHistory(lowest, best, abroad = false, landedPrice = null) {
+  if (lowest === null || lowest === undefined || lowest === "") return false;
+  const effectiveBest = landedInr(best, abroad, landedPrice) ?? best;
+  if (effectiveBest === null || effectiveBest === undefined || effectiveBest === "") return false;
+  const lo = Number(lowest);
+  const hi = Number(effectiveBest);
+  return Number.isFinite(lo) && Number.isFinite(hi) && Math.round(lo) < Math.round(hi);
+}
+
 export function relTime(iso) {
   if (!iso) return "never";
   const ts = Date.parse(iso);
@@ -85,7 +95,7 @@ export function priceCell(best, lowest, atLowest, extraClass = "", abroad = fals
   const landed = landedNote(best, abroad, landedPrice);
   const note = atLowest
     ? '<span class="tag low">lowest ever</span>'
-    : lowest !== null && lowest !== undefined && best !== null && lowest < best
+    : hasLowerHistory(lowest, best, abroad, landedPrice)
       ? `<span class="lowest">lowest ${inr(lowest)}</span>`
       : "";
   const cls = extraClass ? `num price ${extraClass}` : "num price";

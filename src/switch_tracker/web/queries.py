@@ -306,6 +306,19 @@ def _abroad_set() -> frozenset[str]:
     return frozenset(_abroad())
 
 
+def _landed_expr(store_col: str, price_col: str, abroad: list[str] | None = None) -> tuple[str, list[Any]]:
+    """SQL expression for landed INR price: applies IMPORT_CUSTOMS_MULTIPLIER to abroad stores."""
+    abroad_list = _abroad() if abroad is None else abroad
+    if not abroad_list:
+        return price_col, []
+    placeholders = ", ".join("?" * len(abroad_list))
+    return (
+        f"(CASE WHEN {store_col} IN ({placeholders}) "
+        f"THEN {price_col} * {IMPORT_CUSTOMS_MULTIPLIER} ELSE {price_col} END)",
+        list(abroad_list),
+    )
+
+
 def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     where, params = _filters(query)
     if query.sort == "change":
@@ -335,15 +348,20 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     total = conn.execute(f"SELECT COUNT(*) AS n {from_clause}", params).fetchone()["n"]
 
     sort_column = query.sort_column()
+    abroad_list = _abroad()
+    order_params: list[Any] = []
     if query.sort == "change":
         # NULL means there is no previous observation yet. Keep those rows at the
         # bottom in both directions rather than letting SQLite put them first
         # when sorting ascending.
         order_by = f"change_pct IS NULL ASC, change_pct {query.sort_direction()}, l.id ASC"
+    elif sort_column == SORT_COLUMNS["price"]:
+        price_expr, order_params = _landed_expr("l.store_id", "latest.inr_price", abroad_list)
+        order_by = f"{price_expr} {query.sort_direction()}, l.id ASC"
     else:
         order_by = f"{sort_column} {query.sort_direction()}, l.id ASC"
 
-    abroad = _abroad_set()
+    abroad = frozenset(abroad_list)
     rows = _rows(
         conn.execute(
             f"SELECT l.id, l.store_id, l.raw_title, l.url, l.image_url, l.region, l.platform, l.condition, "
@@ -360,7 +378,7 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             f"END AS change_pct "
             f"{from_clause} "
             f"ORDER BY {order_by} LIMIT ? OFFSET ?",
-            [*params, query.safe_limit(), query.safe_offset()],
+            [*params, *order_params, query.safe_limit(), query.safe_offset()],
         )
     )
     for row in rows:
@@ -381,7 +399,7 @@ def listings(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
 #: of Zelda" filed under L and "Pokémon" under "pokemon", neither where a
 #: reader would look. "price" and "deal" are special-cased in games(); see there.
 GAME_SORT_COLUMNS = {
-    "price": "best_price",
+    "price": "best_landed_price",
     "title": "title COLLATE NOCASE",
     "offers": "offers",
     "deal": "deal",
@@ -445,12 +463,6 @@ _LISTING_IMAGE_URL = """(
 
 _IMAGE_URL = f"COALESCE({_GAME_COVER_URL}, {_LISTING_IMAGE_URL})"
 
-#: Sorts in-stock offers ahead of every out-of-stock one, then by price. An
-#: out-of-stock ₹999 is not "the cheapest copy" of anything you can buy; it is
-#: still shown when it is the ONLY offer, which is why this ranks rather than
-#: filters.
-_BEST_RANK = f"(1 - {_IN_STOCK}) * 1e9 + latest.inr_price"
-
 
 def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     """One row per matched game: its best offer, and how many shops carry it.
@@ -469,6 +481,11 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     rule, and best_store starts naming an arbitrary row. A test pins it.
     """
     where, params = _filters(query)
+    abroad_list = _abroad()
+    # Rank offers on landed INR cost (+30.98% customs for abroad stores) so an
+    # import store only wins "best offer" when genuinely cheaper after duty.
+    best_landed_expr, best_landed_params = _landed_expr("l.store_id", "latest.inr_price", abroad_list)
+    best_rank_expr = f"(1 - {_IN_STOCK}) * 1e9 + {best_landed_expr}"
     # Offers with NO rupee price (no exchange rate yet) are deliberately NOT
     # filtered out: they still count as offers, so this row's "Offers" agrees
     # with the list its ▸ expands to (listings() keeps them too). MIN() skips
@@ -476,8 +493,10 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     clause = f"WHERE {' AND '.join(where)}" if where else ""
     grouped = f"""
         SELECT g.canonical_title AS game, l.platform,
-               MIN({_BEST_RANK}) AS best_rank,
-               latest.inr_price AS best_price, {_IN_STOCK} AS best_in_stock,
+               MIN({best_rank_expr}) AS best_rank,
+               latest.inr_price AS best_price,
+               {best_landed_expr} AS best_landed_price,
+               {_IN_STOCK} AS best_in_stock,
                {_DISPLAY_TITLE} AS title,
                l.url AS best_url, l.region AS best_region,
                l.condition AS best_condition, s.name AS best_store,
@@ -490,35 +509,32 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         {clause}
         GROUP BY g.canonical_title, l.platform
     """
-    total = conn.execute(f"SELECT COUNT(*) AS n FROM ({grouped})", params).fetchone()["n"]
+    grouped_params = [*best_landed_params, *best_landed_params, *params]
+    total = conn.execute(f"SELECT COUNT(*) AS n FROM ({grouped})", grouped_params).fetchone()["n"]
     column = GAME_SORT_COLUMNS.get(query.sort, GAME_SORT_COLUMNS["price"])
     # Games you can buy come first in BOTH price directions. Ordering by
     # best_rank alone did that ascending only: descending, its +1e9 offset put
     # every out-of-stock-only game at the very top of "most expensive first".
     # A game with no rupee price at all goes last too: SQLite would otherwise
     # sort its NULL price FIRST ascending, above every real one.
-    in_stock_first = "best_price IS NULL, best_in_stock DESC, " if column == "best_price" else ""
-    # Lowest price EVER recorded for the game, across every store and every
-    # run, in the condition being viewed (so a "New only" watch is compared
-    # with new copies' history). Computed OUTSIDE the grouped query on purpose:
-    # inside it would sit next to the best-offer MIN() and its bind parameter
-    # would land ahead of the filter parameters.
-    # Indian shops only too, for a watch set that way: otherwise Play-Asia's
-    # pre-customs price would be quoted as the game's lowest ever.
+    in_stock_first = "best_price IS NULL, best_in_stock DESC, " if column == "best_landed_price" else ""
+    # Lowest/highest price EVER recorded for the game, across every store and
+    # every run, in the condition being viewed (so a "New only" watch is
+    # compared with new copies' history). Abroad prices use landed cost so a
+    # pre-customs import price is never quoted as the game's lowest ever.
     narrow, narrow_params = [], []
     if query.condition:
         narrow.append("AND x.condition = ?")
         narrow_params.append(query.condition)
-    if query.domestic_only and (abroad := _abroad()):
-        narrow.append(f"AND x.store_id NOT IN ({', '.join('?' * len(abroad))})")
-        narrow_params.extend(abroad)
+    if query.domestic_only and abroad_list:
+        narrow.append(f"AND x.store_id NOT IN ({', '.join('?' * len(abroad_list))})")
+        narrow_params.extend(abroad_list)
 
     # Cheapest currently buyable offer at any OTHER store (outside the active
     # store filter when one is set, or any store other than the winning store
     # otherwise). Respects condition and domestic_only just like history does.
     # Abroad stores are compared on landed cost (+30.98% customs) so an import
     # only beats an Indian store when it is genuinely cheaper after duty.
-    abroad_list = _abroad()
     peer_narrow: list[str] = []
     peer_params: list[Any] = []
     if query.stores:
@@ -531,15 +547,7 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         peer_narrow.append(f"AND l.store_id NOT IN ({', '.join('?' * len(abroad_list))})")
         peer_params.extend(abroad_list)
 
-    def _landed_expr(store_col: str, price_col: str) -> tuple[str, list[Any]]:
-        if not abroad_list:
-            return price_col, []
-        placeholders = ", ".join("?" * len(abroad_list))
-        return (
-            f"(CASE WHEN {store_col} IN ({placeholders}) "
-            f"THEN {price_col} * {IMPORT_CUSTOMS_MULTIPLIER} ELSE {price_col} END)",
-            list(abroad_list),
-        )
+    history_price_expr, history_landed_params = _landed_expr("x.store_id", "pp.inr_price", abroad_list)
 
     def _history_from(outer: str) -> str:
         return f"""
@@ -555,7 +563,7 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
 
     def _peer_select(outer: str) -> tuple[str, list[Any]]:
         other_store = "" if query.stores else f"AND l.store_id != {outer}.best_store_id"
-        peer_price_expr, peer_landed_params = _landed_expr("l.store_id", "latest.inr_price")
+        peer_price_expr, peer_landed_params = _landed_expr("l.store_id", "latest.inr_price", abroad_list)
         sql = f"""(
             SELECT MIN({peer_price_expr})
             FROM listing l
@@ -572,11 +580,17 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         )"""
         return sql, [*peer_landed_params, *peer_params]
 
+    history_params = [
+        *history_landed_params,
+        *narrow_params,
+        *history_landed_params,
+        *narrow_params,
+        *narrow_params,
+    ]
+
     if column == "deal":
         history = _history_from("sub")
         peer_subquery, full_peer_params = _peer_select("sub")
-        best_landed_expr, best_landed_params = _landed_expr("sub.best_store_id", "sub.best_price")
-        history_params = narrow_params * 3
         direction = query.sort_direction()
         price_tie = "ASC" if direction == "DESC" else "DESC"
         deal_order = (
@@ -585,7 +599,7 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
             f"COALESCE(peer_savings_pct, 0) {direction}, "
             f"COALESCE(history_drop_pct, 0) {direction}, "
             f"at_lowest_flag {direction}, "
-            f"best_price {price_tie}, game ASC, platform ASC"
+            f"best_landed_price {price_tie}, game ASC, platform ASC"
         )
         rows = _rows(
             conn.execute(
@@ -606,30 +620,29 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
                 f"               CASE "
                 f"                   WHEN enriched.runs_seen >= 2 "
                 f"                        AND enriched.best_in_stock = 1 "
-                f"                        AND enriched.best_price IS NOT NULL "
-                f"                        AND enriched.best_price > 0 "
+                f"                        AND enriched.best_landed_price IS NOT NULL "
+                f"                        AND enriched.best_landed_price > 0 "
                 f"                        AND enriched.highest_ever IS NOT NULL "
-                f"                        AND enriched.highest_ever > enriched.best_price "
-                f"                   THEN ((enriched.highest_ever - enriched.best_price) "
+                f"                        AND enriched.highest_ever > enriched.best_landed_price "
+                f"                   THEN ((enriched.highest_ever - enriched.best_landed_price) "
                 f"                         / enriched.highest_ever) * 100.0 "
                 f"                   ELSE NULL "
                 f"               END AS history_drop_pct, "
                 f"               CASE "
                 f"                   WHEN enriched.runs_seen >= 2 "
                 f"                        AND enriched.best_in_stock = 1 "
-                f"                        AND enriched.best_price IS NOT NULL "
+                f"                        AND enriched.best_landed_price IS NOT NULL "
                 f"                        AND enriched.lowest_ever IS NOT NULL "
                 f"                        AND enriched.highest_ever IS NOT NULL "
-                f"                        AND enriched.best_price <= enriched.lowest_ever "
+                f"                        AND enriched.best_landed_price <= enriched.lowest_ever "
                 f"                        AND enriched.highest_ever > enriched.lowest_ever "
                 f"                   THEN 1 ELSE 0 "
                 f"               END AS at_lowest_flag "
                 f"        FROM ("
                 f"            SELECT sub.*, "
-                f"                   {best_landed_expr} AS best_landed_price, "
                 f"                   {peer_subquery} AS peer_price, "
-                f"                   (SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
-                f"                   (SELECT MAX(pp.inr_price) {history}) AS highest_ever, "
+                f"                   (SELECT MIN({history_price_expr}) {history}) AS lowest_ever, "
+                f"                   (SELECT MAX({history_price_expr}) {history}) AS highest_ever, "
                 f"                   (SELECT COUNT(DISTINCT pp.run_id) {history}) AS runs_seen "
                 f"            FROM ({grouped}) AS sub"
                 f"        ) AS enriched"
@@ -638,10 +651,9 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
                 f"    LIMIT ? OFFSET ?"
                 f") AS page",
                 [
-                    *best_landed_params,
                     *full_peer_params,
                     *history_params,
-                    *params,
+                    *grouped_params,
                     query.safe_limit(),
                     query.safe_offset(),
                 ],
@@ -650,53 +662,62 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
     else:
         history = _history_from("page")
         peer_subquery, full_peer_params = _peer_select("page")
-        history_params = narrow_params * 3
         rows = _rows(
             conn.execute(
                 f"SELECT page.*, {_IMAGE_URL} AS image_url, "
                 f"{peer_subquery} AS peer_price, "
-                f"(SELECT MIN(pp.inr_price) {history}) AS lowest_ever, "
-                f"(SELECT MAX(pp.inr_price) {history}) AS highest_ever, "
+                f"(SELECT MIN({history_price_expr}) {history}) AS lowest_ever, "
+                f"(SELECT MAX({history_price_expr}) {history}) AS highest_ever, "
                 f"(SELECT COUNT(DISTINCT pp.run_id) {history}) AS runs_seen "
                 f"FROM ("
                 f"    SELECT sub.* FROM ({grouped}) AS sub "
                 f"    ORDER BY {in_stock_first}{column} {query.sort_direction()}, game ASC, platform ASC "
                 f"    LIMIT ? OFFSET ?"
                 f") AS page",
-                [*full_peer_params, *history_params, *params, query.safe_limit(), query.safe_offset()],
+                [
+                    *full_peer_params,
+                    *history_params,
+                    *grouped_params,
+                    query.safe_limit(),
+                    query.safe_offset(),
+                ],
             )
         )
-    abroad_ids = _abroad_set()
+    abroad_ids = frozenset(abroad_list)
     for row in rows:
         del row["best_rank"]
         best_store_id = row.pop("best_store_id")
         peer_price = row.pop("peer_price", None)
-        row.pop("best_landed_price", None)
+        best_landed = row.pop("best_landed_price", None)
         row.pop("peer_savings_pct", None)
         row.pop("at_lowest_flag", None)
         is_abroad = best_store_id in abroad_ids
         row["ships_from_abroad"] = is_abroad
         row["best_in_stock"] = bool(row["best_in_stock"])
+        best_price = row["best_price"]
+        effective_best = (
+            best_landed
+            if best_landed is not None
+            else (
+                best_price * IMPORT_CUSTOMS_MULTIPLIER if is_abroad and best_price is not None else best_price
+            )
+        )
         # "At its lowest" only means something with history and a real drop:
         # on a game seen in one collection, or one whose price never moved,
         # every price is trivially the lowest ever.
         row["at_lowest"] = bool(
             row["runs_seen"] >= 2
             and row["best_in_stock"]
-            and row["best_price"] is not None
+            and effective_best is not None
             and row["lowest_ever"] is not None
             and row["highest_ever"] is not None
-            and row["best_price"] <= row["lowest_ever"]
+            and effective_best <= row["lowest_ever"]
             and row["highest_ever"] > row["lowest_ever"]
         )
-        best_price = row["best_price"]
         row["landed_price"] = (
             round(best_price * IMPORT_CUSTOMS_MULTIPLIER)
             if is_abroad and best_price is not None and best_price > 0
             else None
-        )
-        effective_best = (
-            best_price * IMPORT_CUSTOMS_MULTIPLIER if is_abroad and best_price is not None else best_price
         )
         if (
             row["best_in_stock"]
@@ -715,12 +736,12 @@ def games(conn: sqlite3.Connection, query: ListingQuery) -> dict[str, Any]:
         if (
             row["runs_seen"] >= 2
             and row["best_in_stock"]
-            and best_price is not None
-            and best_price > 0
+            and effective_best is not None
+            and effective_best > 0
             and highest_ever is not None
-            and highest_ever > best_price
+            and highest_ever > effective_best
         ):
-            row["history_drop_pct"] = round(((highest_ever - best_price) / highest_ever) * 100.0, 1)
+            row["history_drop_pct"] = round(((highest_ever - effective_best) / highest_ever) * 100.0, 1)
         else:
             row["history_drop_pct"] = None
     return {"total": total, "rows": rows, "offset": query.safe_offset(), "limit": query.safe_limit()}
@@ -792,12 +813,17 @@ def watch_status(
         )["rows"]
         best = found[0] if found else None
         target = item.get("target")
+        effective_price = (
+            best["landed_price"]
+            if best and best.get("ships_from_abroad") and best.get("landed_price") is not None
+            else (best["best_price"] if best else None)
+        )
         hit = bool(
             best
             and best["best_in_stock"]
-            and best["best_price"] is not None  # no rupee price yet: nothing to compare
+            and effective_price is not None  # no rupee price yet: nothing to compare
             and target is not None
-            and best["best_price"] <= target
+            and effective_price <= target
         )
         out.append({**item, "best": best, "hit": hit})
     # Actionability first: target hits, then lowest-ever, then in-stock,

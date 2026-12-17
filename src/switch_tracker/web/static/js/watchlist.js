@@ -174,7 +174,12 @@ function writeLocalItems(items) {
 function sortWatched(list, mode = "priority") {
   const titleOf = (w) => (w.best?.title || w.game).toLowerCase();
   const storeOf = (w) => (w.best?.best_store || "").toLowerCase();
-  const priceOf = (w) => (w.best?.best_price != null ? Number(w.best.best_price) : null);
+  const priceOf = (w) => {
+    const b = w.best;
+    if (!b) return null;
+    if (b.ships_from_abroad && b.landed_price != null) return Number(b.landed_price);
+    return b.best_price != null ? Number(b.best_price) : null;
+  };
   const inStockOf = (w) => Boolean(w.best?.best_in_stock);
 
   return [...list].sort((a, b) => {
@@ -228,12 +233,14 @@ async function evaluateLocalItem(item) {
   const data = await api(`/api/games?${p.toString()}`);
   const rows = Array.isArray(data?.rows) ? data.rows : [];
   const best = rows.find((r) => r.game === item.game && r.platform === item.platform) ?? null;
+  const effectivePrice =
+    best?.ships_from_abroad && best?.landed_price != null ? best.landed_price : best?.best_price;
   const hit = Boolean(
     item.target !== null &&
     best &&
     best.best_in_stock &&
-    best.best_price != null &&
-    best.best_price <= item.target
+    effectivePrice != null &&
+    effectivePrice <= item.target
   );
   return { ...item, best, hit };
 }
